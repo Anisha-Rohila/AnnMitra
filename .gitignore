@@ -10,6 +10,10 @@ coverage/
 .env.*
 !.env.example
 
+# Development emails (verification links contain tokens; see server/src/config/mailer.js)
+.dev-mail/
+.dev-uploads/
+
 # Logs
 *.log
 npm-debug.log*
@@ -20,3 +24,7 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# Playwright
+test-results/
+playwright-report/

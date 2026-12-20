@@ -5,7 +5,15 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import prettier from 'eslint-config-prettier';
 
 export default [
-  { ignores: ['**/node_modules/', '**/dist/', '**/coverage/'] },
+  {
+    ignores: [
+      '**/node_modules/',
+      '**/dist/',
+      '**/coverage/',
+      '**/test-results/',
+      '**/playwright-report/',
+    ],
+  },
 
   js.configs.recommended,
 
@@ -27,6 +35,12 @@ export default [
   {
     files: ['server/**/*.js', 'shared/**/*.js', '*.config.js', 'client/*.config.js'],
     languageOptions: { globals: { ...globals.node } },
+  },
+
+  // End-to-end tests: Node (Playwright, the test stack) with code that runs in the page
+  {
+    files: ['client/e2e/**/*.{js,mjs}'],
+    languageOptions: { globals: { ...globals.node, ...globals.browser } },
   },
 
   // Browser: client source

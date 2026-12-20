@@ -1,0 +1,90 @@
+@import 'tailwindcss';
+@import 'leaflet/dist/leaflet.css';
+
+/*
+ * Warm Saffron design system (REQUIREMENTS §6, ADR-0010).
+ * - primary #C2541C: filled buttons (white text), large headings, icons, accents;
+ * - primary-700 #9E4316: links and small coloured text (AA on both panels);
+ * - panels #FFE9D2 and #FFF8F0; ink #2A1D14.
+ */
+@theme {
+  --color-primary: #c2541c;
+  --color-primary-700: #9e4316;
+  --color-primary-800: #7f3611;
+  --color-panel: #ffe9d2;
+  --color-cream: #fff8f0;
+  --color-ink: #2a1d14;
+  --color-ink-muted: #5c4a3d;
+  --color-line: #e8cfb5;
+  --color-success: #1f6b3a;
+  --color-success-bg: #e3f3e8;
+  --color-danger: #a32020;
+  --color-danger-bg: #fbe5e3;
+  --color-info-bg: #fff1e2;
+
+  --font-heading: 'Baloo 2', ui-rounded, system-ui, sans-serif;
+  --font-body: 'Inter', system-ui, sans-serif;
+
+  --radius-card: 1.25rem;
+  --shadow-card: 0 1px 2px rgb(42 29 20 / 6%), 0 8px 24px rgb(42 29 20 / 8%);
+}
+
+/* Per-locale stacks: Inter and Baloo 2 have no Gurmukhi; Inter has no Devanagari. */
+:root:lang(hi) {
+  --font-body: 'Noto Sans Devanagari', 'Inter', system-ui, sans-serif;
+}
+:root:lang(pa) {
+  --font-heading: 'Baloo Paaji 2', ui-rounded, system-ui, sans-serif;
+  --font-body: 'Noto Sans Gurmukhi', 'Inter', system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    background: var(--color-cream);
+    color: var(--color-ink);
+    font-family: var(--font-body);
+    -webkit-text-size-adjust: 100%;
+  }
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-heading);
+    line-height: 1.15;
+  }
+  a {
+    color: var(--color-primary-700);
+  }
+  /* A visible focus ring everywhere (WCAG 2.2 focus appearance). */
+  :focus-visible {
+    outline: 3px solid var(--color-primary-700);
+    outline-offset: 2px;
+    border-radius: 0.375rem;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+.skip-link {
+  position: absolute;
+  left: 1rem;
+  top: -4rem;
+  z-index: 50;
+  background: var(--color-ink);
+  color: var(--color-cream);
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+}
+.skip-link:focus {
+  top: 1rem;
+}
+
+.leaflet-container {
+  font-family: var(--font-body);
+}
