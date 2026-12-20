@@ -1,0 +1,19 @@
+# Architecture Decision Records
+
+Each record captures one decision, its context and consequences. Records are never deleted;
+a changed decision gets a new record that supersedes the old one.
+
+| ADR | Title | Status |
+|---|---|---|
+| [0001](0001-technology-stack.md) | Technology stack (JavaScript, React 18 + Vite, Express) | Accepted |
+| [0002](0002-monorepo-and-layering.md) | Monorepo with npm workspaces and layered modules | Accepted |
+| [0003](0003-authentication-and-rbac.md) | JWT authentication with refresh rotation; two-layer RBAC | Accepted |
+| [0004](0004-urgency-priority-and-feasibility.md) | Urgency split: donation priority vs candidate feasibility | Accepted |
+| [0005](0005-offer-lifecycle-defaults.md) | Offer lifecycle defaults (5 min, 3 attempts, 10 km) | Accepted |
+| [0006](0006-reliability-scoring.md) | Reliability scoring and pause rule | Accepted |
+| [0007](0007-zero-waste-routing-and-animal-tier.md) | Zero-waste routing; animal tier gated by vet approval | Accepted |
+| [0008](0008-ngo-self-pickup.md) | Optional NGO self-pickup | Accepted |
+| [0009](0009-i18n-publication-gating.md) | Translation drafts and publication gating | Accepted |
+| [0010](0010-design-system-contrast-and-fonts.md) | Warm Saffron contrast fix and multi-script fonts | Accepted |
+| [0011](0011-food-safety-and-fssai.md) | Food-safety rules and FSSAI verification | Accepted (rule values pending) |
+| [0012](0012-data-integrity-and-environment.md) | No fake data; repository outside OneDrive | Accepted |
