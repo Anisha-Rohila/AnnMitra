@@ -1,6 +1,9 @@
 # AnnMitra — Architecture
 
-Status: **Approved in principle — 2026-12-20.** No application code yet.
+Status: **Approved in principle — 2026-12-20.** Phase 0 (project foundation) is implemented.
+Phase 1 is approved ([phases/PHASE-1.md](phases/PHASE-1.md)). Phases 2 and 3 are approved
+([phases/PHASE-2.md](phases/PHASE-2.md), [phases/PHASE-3.md](phases/PHASE-3.md));
+[ADR-0014](decisions/0014-phase-2-3-client-and-verification.md) (accepted) amends §8 and §11.
 Scope: [REQUIREMENTS.md](REQUIREMENTS.md). Rationale: [decisions/](decisions/README.md).
 
 ---
@@ -173,8 +176,8 @@ After an NGO/partner accepts:
 
 | Model | Key fields | Indexes |
 |---|---|---|
-| User | name, email, phone, passwordHash, role, partnerType?, organization, language, location, reliabilityScore, standing, pausedUntil, badges[], vehicleCapacityKg, isEmailVerified | email unique, location 2dsphere, role+standing |
-| Organization | name, type, registrationNo, fssaiNo, documents[], verificationStatus, verifiedBy/At, address, location, dailyCapacityServings, beneficiaryCount, acceptsTiers[], dietaryAccepts[], selfPickupEnabled | location 2dsphere, type+verificationStatus |
+| User | name, email (normalised), phone (E.164, not unique until phone verification exists), passwordHash, passwordChangedAt, role, partnerType?, organization, language, location, reliabilityScore, standing, pausedUntil, badges[], vehicleCapacityKg, isEmailVerified, idVerification? (volunteers) | email unique, location 2dsphere, role+standing, idVerification.status+submittedAt (volunteers only) |
+| Organization | name, type, registrationNo, fssaiNo, owner, verification{status, documents[], submittedAt, reviewedAt, reviewedBy, rejectionReason}, address, location, dailyCapacityServings, beneficiaryCount, acceptsTiers[], dietaryAccepts[], selfPickupEnabled | owner unique, location 2dsphere, type+verification.status, verification.status+verification.submittedAt |
 | Donation | donor, items[] (name, category, diet, ingredientFlags, qty), servings, estKg, allergens[], preparedAt, safeUntil, storage, photos[], declaration{version,at}, pickupWindow, location, status, currentTier, matchedOrg | location 2dsphere, status+safeUntil |
 | Offer | donation, tier, recipientType, recipientUser/Org, score, factors{D,C,U,R,N}, rank, attempt, status, expiresAt, respondedAt | status+expiresAt, donation |
 | Pickup | donation, offer, carrierType (volunteer/ngo_self), carrier, destinationOrg, status, pickupOtpHash, deliveryOtpHash, checklist{}, proofPhotos[], stage timestamps, timeliness | carrier+status, status+windowEnd |
@@ -183,29 +186,77 @@ After an NGO/partner accepts:
 | FoodSafetyRule | category, storage, maxHours, citation, version, active | category+storage |
 | Report | type, reporter, subject, description, photos[], status, resolution, reviewedBy | status+type |
 | Notification | user, type, i18nKey, params, link, readAt | user+readAt |
-| AuditLog | actor, action, entity, entityId, before, after, ip | entity+entityId, actor |
+| AuditLog | actor?, action, entity, entityId, before?, after?, ip, createdAt — append-only: update and delete hooks throw | entity+entityId, actor, action+createdAt |
 | ReliabilityEvent | user, event, delta, scoreAfter, ref (append-only) | user+createdAt |
 | ReviewCase | subject user/org, reason (reliability_pause / safety_reports), status, notes, resolvedBy | status |
-| Session | user, refreshTokenHash, userAgent, expiresAt (TTL), revokedAt | TTL expiresAt |
+| Session | One document per refresh token, grouped by login into families: user, familyId, tokenHash, persistent ("Remember me"), expiresAt (7-day sliding), absoluteExpiresAt (30 days from login, same for the family), rotatedAt?, replacedBy?, revokedAt?, revokedReason?, lastUsedAt, userAgent, createdIp (ADR-0013) | tokenHash unique, familyId+rotatedAt+revokedAt, user+revokedAt, TTL absoluteExpiresAt |
+| AuthToken | user, purpose (email_verification / password_reset), tokenHash, expiresAt, consumedAt? — single-use (ADR-0013) | tokenHash unique, TTL expiresAt, user+purpose |
 | AwarenessTip | text{en,hi,pa}, reviewStatus per locale, active | active |
 | SystemConfig | key, value, updatedBy (admin-configurable settings, §10) | key unique |
 
 Donation, Offer and Pickup transitions go through one shared state-machine helper.
 
+Organization keeps its verification data in the nested `verification` sub-document and has one
+organisation per owner (ADR-0014 D7). User has `idVerification` (the same shape, volunteers
+only) for the volunteer ID check. `acceptsTiers` is derived from the organisation type.
+
 ## 9. Security
 
-- bcrypt (cost 12); access token 15 min in memory; refresh token in httpOnly/Secure/SameSite
-  cookie, rotated on use, stored hashed, reuse ⇒ revoke all sessions.
-- Single-use hashed tokens for email verification and password reset.
+Authentication follows ADR-0003 as refined by ADR-0013. The full Phase 1 contract is in
+[phases/PHASE-1.md](phases/PHASE-1.md).
+
+- **API paths and HTTP middleware:** application routes live under `/api/v1`. The Phase 0
+  `GET /api/health` stays unversioned and unchanged. helmet applies app-wide. The CORS
+  allowlist, cookie parsing, JSON body-size limit and rate limits apply to `/api/v1` only.
+- **Passwords:** bcrypt cost 12 (a lower cost only when `NODE_ENV=test`). Policy: 8 characters
+  to 72 UTF-8 bytes.
+- **Access token:** a 15-minute JWT held in client memory, signed and verified with HS256 only.
+  It carries `sub`, `sid` (session family) and `role`.
+  - `authenticate` loads the session and user on every request, so revocation and suspension
+    take effect immediately.
+  - Authorisation always uses the role stored in the database; the `role` claim and any
+    client-sent role are never trusted.
+- **Refresh token:** a 256-bit random value stored as a SHA-256 hash.
+  - Rotated on every use in a transaction; reuse of a rotated token revokes all of the user's
+    sessions.
+  - Lifetime: 7-day sliding, capped at 30 days from login. After that the user logs in again.
+- **Refresh cookie:** `HttpOnly`, `Path=/api/v1/auth`, host-only.
+  - `Secure` is always on in production.
+  - `SameSite` is `Lax` by default, `Strict` is the only alternative, and `None` is rejected.
+    Production must therefore serve the client and the API from the same site.
+  - "Remember me" off: a browser-session cookie. On: a persistent cookie whose `Max-Age` equals
+    the remaining server-side lifetime of that token.
+  - Refresh, logout and change-password also check `Origin` against the allowlist.
+- **Login:** email and password only. Phone login and SMS OTP wait for phone verification.
+- **Password change:** requires the current password. It revokes every session, deletes
+  outstanding password-reset links and opens a new session for the requesting device; of two
+  concurrent changes only the first to commit succeeds. A password reset revokes every session.
+- **Anti-enumeration:** register, resend-verification and forgot-password always return the
+  same neutral `202`. Login returns one error code for an unknown email or a wrong password,
+  with equal timing. Other users' session ids return 404 (PHASE-1 §4).
+- **Suspended accounts:** login, refresh and every authenticated request return 403
+  `ACCOUNT_SUSPENDED`; refresh also revokes that session (PHASE-1 §4).
+- Single-use hashed tokens (AuthToken) for email verification and password reset.
 - Zod validation on every route with unknown keys stripped; Mongoose `sanitizeFilter`.
-- helmet, CORS allowlist, rate limits (strict on auth/OTP), body size limits.
+- **Rate limits:**
+  - Failed logins are limited per IP + normalised email.
+  - Auth endpoints are also limited per IP across emails.
+  - Email actions are limited per IP + email; change-password per user; all of `/api/v1` per IP.
+  - Every limit is configurable by environment variable, and limiter keys are hashed.
+  - The in-memory store is single-instance only. Production runs one API instance until a
+    shared store is chosen. `TRUST_PROXY` must match the deployment.
 - Uploads: type + size checked, stored on Cloudinary.
-- OTPs hashed, short-lived, attempt-limited.
-- Socket.IO JWT handshake; per-user and per-role rooms.
+- Pickup and delivery handover OTPs (Phase 6) are hashed, short-lived and attempt-limited.
+  They are not SMS authentication codes, which remain deferred.
+- Socket.IO (Phase 5) authenticates the handshake with the access JWT, reusing the Phase 1
+  token verifier and session check; per-user and per-role rooms.
 - Exact addresses/phones revealed only to matched parties.
 - Central error handler (no stack traces in production); pino logs without personal data.
 - Secrets only in `.env` (git-ignored); env validated at startup.
-- AuditLog for admin actions and all status transitions.
+- AuditLog (append-only) for admin actions, all status transitions and authentication events
+  (registration, verification, login success and failure, token reuse, session revocation,
+  password change and reset, admin seeding; PHASE-1 §6). It never stores passwords, hashes or
+  tokens.
 
 ## 10. Admin-configurable settings (defaults)
 
@@ -236,10 +287,10 @@ relied on. The admin settings screen will label them as provisional.
 | Area | Choice |
 |---|---|
 | Language | JavaScript (ES modules) |
-| Frontend | React 18, Vite, React Router 6, TanStack Query 5, Zustand, React Hook Form + Zod, Tailwind CSS, Leaflet + OpenStreetMap, Socket.IO client, Framer Motion, react-i18next, vite-plugin-pwa, Recharts |
+| Frontend | React 18, Vite, React Router 7 (ADR-0014 D1; was 6), TanStack Query 5, Zustand, React Hook Form + Zod, Tailwind CSS, Leaflet + OpenStreetMap, Socket.IO client, Framer Motion, react-i18next, vite-plugin-pwa, Recharts |
 | Backend | Node.js, Express, Mongoose, Socket.IO, Multer + Cloudinary, Nodemailer, Zod, helmet, cors, express-rate-limit, bcrypt, jsonwebtoken, pino |
 | Database | MongoDB Atlas (replica set — transactions) |
-| Testing | Vitest, Supertest, mongodb-memory-server (replica-set mode), React Testing Library, axe |
+| Testing | Vitest, Supertest, mongodb-memory-server (replica-set mode), React Testing Library, axe, Playwright end-to-end (ADR-0014 D4) |
 | Quality | ESLint, Prettier, GitHub Actions CI |
 
 Data rule: production receives only reference data (rules, categories, tips). A `seed:dev`

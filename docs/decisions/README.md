@@ -17,3 +17,5 @@ a changed decision gets a new record that supersedes the old one.
 | [0010](0010-design-system-contrast-and-fonts.md) | Warm Saffron contrast fix and multi-script fonts | Accepted |
 | [0011](0011-food-safety-and-fssai.md) | Food-safety rules and FSSAI verification | Accepted (rule values pending) |
 | [0012](0012-data-integrity-and-environment.md) | No fake data; repository outside OneDrive | Accepted |
+| [0013](0013-phase-1-authentication-refinements.md) | Phase 1 auth refinements: 7/30-day sessions, `/api/v1`, change password, rate limits, email-only login, remember me | Accepted |
+| [0014](0014-phase-2-3-client-and-verification.md) | Phase 2 and 3: React Router 7, `glob` override, O1–O4, Playwright, private document storage, verification state machine, organisation model, ClamAV before production, E2E in CI | Accepted |

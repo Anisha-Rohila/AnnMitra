@@ -5,7 +5,10 @@ This document is the source of truth for scope. Requirements here must not be
 simplified or removed. Design decisions that refine them are recorded in
 [`decisions/`](decisions/README.md).
 
-Status: **Approved in principle — 2026-12-20.** Implementation has not started.
+Status: **Approved in principle — 2026-12-20.** Phase 0 (project foundation) is implemented.
+Phase 1 (authentication) is approved. Phases 2 (design system and client) and 3 (profiles,
+organisations, verification, system settings) are approved; see
+[phases/PHASE-2.md](phases/PHASE-2.md) and [phases/PHASE-3.md](phases/PHASE-3.md).
 
 ---
 

@@ -1,13 +1,15 @@
 # ADR-0001: Technology stack
 
-- Status: Accepted (2026-12-20)
+- Status: Accepted (2026-12-20). Amended by [ADR-0014](0014-phase-2-3-client-and-verification.md)
+  D1 (approved 2026-12-20): React Router 7 instead of 6, because of security advisories with no
+  6.x fix.
 
 ## Context
 The project owner mandated a MERN stack in JavaScript.
 
 ## Decision
 - **Language:** JavaScript (ES modules) everywhere. **Not TypeScript.**
-- **Frontend:** React 18 + Vite, React Router 6, TanStack Query 5, Zustand,
+- **Frontend:** React 18 + Vite, React Router 7 (ADR-0014 D1), TanStack Query 5, Zustand,
   React Hook Form + Zod, Tailwind CSS, Leaflet + OpenStreetMap, Socket.IO client,
   Framer Motion, react-i18next, vite-plugin-pwa, Recharts.
 - **Backend:** Node.js + Express, Mongoose, Socket.IO, Multer + Cloudinary, Nodemailer,
