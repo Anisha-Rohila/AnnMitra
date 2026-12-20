@@ -2,6 +2,10 @@ import { EnvValidationError, loadEnvFile, parseEnv } from './config/env.js';
 import { createLogger } from './config/logger.js';
 import { connectDB, disconnectDB } from './config/db.js';
 import { createApp } from './app.js';
+import { createMailer } from './config/mailer.js';
+import { createStorage } from './config/storage.js';
+import { createBackgroundSender } from './modules/auth/backgroundSend.js';
+import { closeGracefully, EMAIL_DRAIN_TIMEOUT_MS } from './utils/shutdown.js';
 
 async function main() {
   loadEnvFile();
@@ -31,7 +35,8 @@ async function main() {
     process.exit(1);
   }
 
-  const app = createApp();
+  const emailSender = createBackgroundSender({ mailer: createMailer(config, logger), logger });
+  const app = createApp({ config, logger, emailSender, storage: createStorage(config) });
   const server = app.listen(config.port, () => {
     logger.info({ port: config.port, nodeEnv: config.nodeEnv }, 'API server listening');
   });
@@ -41,10 +46,14 @@ async function main() {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info({ signal }, 'Shutting down');
-    server.close(async () => {
-      await disconnectDB();
-      process.exit(0);
-    });
+    // Stop accepting connections, wait for pending emails, then close the database.
+    closeGracefully({
+      closeServer: () => new Promise((resolve) => server.close(() => resolve())),
+      emailSender,
+      disconnectDB,
+      logger,
+      drainTimeoutMs: EMAIL_DRAIN_TIMEOUT_MS,
+    }).then(({ dbClosed }) => process.exit(dbClosed ? 0 : 1));
     // Force exit if open connections keep the server from closing.
     setTimeout(() => process.exit(1), 10_000).unref();
   };
