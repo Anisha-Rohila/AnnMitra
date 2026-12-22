@@ -20,6 +20,9 @@ export default defineConfig({
     trace: 'retain-on-failure',
     ...devices['Desktop Chrome'],
     channel: 'chrome',
+    // Entrance animations are skipped under reduced motion (ADR-0010), so axe checks settled
+    // colours rather than a frame mid-fade (CI run 51107169660 failed on opacity 0.001).
+    reducedMotion: 'reduce',
   },
   webServer: [
     {
