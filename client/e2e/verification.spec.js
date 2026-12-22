@@ -42,6 +42,10 @@ async function signIn(page, email, password) {
   await page.getByLabel('Email address').fill(email);
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();
+  // Wait for the sign-in to finish: a `page.goto` straight after the click can abort the login
+  // request and leave the test signed out (seen on a slow, memory-starved machine).
+  // Sign-in hashes the password; on a loaded machine this exceeded the 5 s default (2026-12-22).
+  await expect(page).not.toHaveURL(/\/login(\?|$)/, { timeout: 15_000 });
 }
 
 async function signOut(page) {
