@@ -2,4 +2,17 @@ node_modules/
 dist/
 coverage/
 package-lock.json
-docs/
+
+# Docs approved before Phase 1 are kept as written (not reformatted).
+# Phase docs and ADRs from 0013 on are checked by `npm run format:check` and CI;
+# add each new ADR file below.
+docs/*
+!docs/phases/
+!docs/decisions/
+docs/decisions/*
+!docs/decisions/0013-phase-1-authentication-refinements.md
+!docs/decisions/0014-phase-2-3-client-and-verification.md
+
+# Playwright output
+test-results/
+playwright-report/

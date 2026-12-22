@@ -1,0 +1,18 @@
+import { ROLES } from '@annmitra/shared';
+
+/** Navigation per role. Navigation only: the server authorises every request (ADR-0003). */
+export function navigationFor(role) {
+  const items = [{ to: '/', key: 'nav.dashboard', end: true }];
+  if ([ROLES.NGO, ROLES.PARTNER, ROLES.DONOR].includes(role)) {
+    items.push({ to: '/organization', key: 'nav.organization' });
+  }
+  if (role === ROLES.VOLUNTEER) items.push({ to: '/verification', key: 'nav.verification' });
+  if (role === ROLES.ADMIN) {
+    items.push({ to: '/admin/verifications', key: 'nav.adminVerifications' });
+    items.push({ to: '/admin/settings', key: 'nav.adminSettings' });
+  }
+  items.push({ to: '/profile', key: 'nav.profile' });
+  items.push({ to: '/sessions', key: 'nav.sessions' });
+  items.push({ to: '/security', key: 'nav.security' });
+  return items;
+}
