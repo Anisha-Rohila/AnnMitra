@@ -4,6 +4,7 @@ import { connectDB, disconnectDB } from './config/db.js';
 import { createApp } from './app.js';
 import { createMailer } from './config/mailer.js';
 import { createStorage } from './config/storage.js';
+import { createDonationDependencies } from './modules/donations/donationDependencies.js';
 import { createBackgroundSender } from './modules/auth/backgroundSend.js';
 import { closeGracefully, EMAIL_DRAIN_TIMEOUT_MS } from './utils/shutdown.js';
 
@@ -36,7 +37,13 @@ async function main() {
   }
 
   const emailSender = createBackgroundSender({ mailer: createMailer(config, logger), logger });
-  const app = createApp({ config, logger, emailSender, storage: createStorage(config) });
+  const app = createApp({
+    config,
+    logger,
+    emailSender,
+    storage: createStorage(config),
+    donations: createDonationDependencies(config),
+  });
   const server = app.listen(config.port, () => {
     logger.info({ port: config.port, nodeEnv: config.nodeEnv }, 'API server listening');
   });

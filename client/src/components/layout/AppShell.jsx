@@ -62,7 +62,10 @@ function VerifyEmailBanner({ email }) {
   );
 }
 
-/** Signed-in layout: header with role navigation, banners and the page. */
+/**
+ * Signed-in layout (docs/Warm Saffron Post food@1x.png): a cream sidebar with the brand and role
+ * navigation on desktop, a header with a menu button below `lg`, banners, and the page.
+ */
 export function AppShell() {
   const { t } = useTranslation();
   const user = useAuthStore((state) => state.user);
@@ -86,8 +89,8 @@ export function AppShell() {
 
   const items = navigationFor(user?.role);
   const linkClass = ({ isActive }) =>
-    `flex min-h-11 items-center rounded-xl px-3 font-medium no-underline ${
-      isActive ? 'bg-panel text-primary-800' : 'text-ink hover:bg-panel'
+    `flex min-h-11 items-center rounded-xl px-3.5 no-underline transition-colors ${
+      isActive ? 'bg-panel font-semibold text-ink' : 'text-ink hover:bg-panel/60'
     }`;
 
   const handleSignOut = async () => {
@@ -97,81 +100,91 @@ export function AppShell() {
   };
 
   return (
-    <div className="flex min-h-dvh flex-col">
+    <div className="min-h-dvh bg-white lg:flex">
       <a href="#main" className="skip-link">
         {t('app.skipToContent')}
       </a>
-      <header className="border-b border-line bg-white">
-        <div className="mx-auto flex max-w-6xl items-center gap-4 px-4 py-2 sm:px-6">
+      {/* Desktop: the sidebar of the Post food and Live pickup references. */}
+      <aside className="hidden w-[13.75rem] shrink-0 flex-col border-r border-line bg-cream px-4 py-6 lg:sticky lg:top-0 lg:flex lg:h-dvh">
+        <div className="px-2">
           <Brand />
-          <nav aria-label={t('nav.main')} className="ml-auto hidden lg:block">
-            <ul className="flex items-center gap-1">
-              {items.map((item) => (
-                <li key={item.to}>
-                  <NavLink to={item.to} end={item.end} className={linkClass}>
-                    {t(item.key)}
-                  </NavLink>
-                </li>
-              ))}
-            </ul>
-          </nav>
-          <Button variant="ghost" className="hidden lg:inline-flex" onClick={handleSignOut}>
+        </div>
+        <nav aria-label={t('nav.main')} className="mt-8">
+          <ul className="grid gap-1">
+            {items.map((item) => (
+              <li key={item.to}>
+                <NavLink to={item.to} end={item.end} className={linkClass}>
+                  {t(item.key)}
+                </NavLink>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        <div className="mt-auto grid gap-3">
+          <LanguageSwitcher compact />
+          <Button variant="ghost" className="justify-start" onClick={handleSignOut}>
             {t('nav.signOut')}
           </Button>
-          <Button
-            variant="ghost"
-            className="ml-auto lg:hidden"
-            aria-expanded={menuOpen}
-            aria-controls="mobile-menu"
-            onClick={() => setMenuPath(menuOpen ? null : pathname)}
-          >
-            {menuOpen ? t('nav.closeMenu') : t('nav.openMenu')}
-          </Button>
         </div>
-        {menuOpen && (
-          <nav
-            id="mobile-menu"
-            aria-label={t('nav.main')}
-            className="border-t border-line px-4 pb-4 lg:hidden"
-          >
-            <ul className="mt-2 grid gap-1">
-              {items.map((item) => (
-                <li key={item.to}>
-                  <NavLink to={item.to} end={item.end} className={linkClass}>
-                    {t(item.key)}
-                  </NavLink>
+      </aside>
+      <div className="flex min-h-dvh min-w-0 flex-1 flex-col">
+        <header className="border-b border-line bg-cream lg:hidden">
+          <div className="flex items-center gap-4 px-4 py-2 sm:px-6">
+            <Brand />
+            <Button
+              variant="ghost"
+              className="ml-auto"
+              aria-expanded={menuOpen}
+              aria-controls="mobile-menu"
+              onClick={() => setMenuPath(menuOpen ? null : pathname)}
+            >
+              {menuOpen ? t('nav.closeMenu') : t('nav.openMenu')}
+            </Button>
+          </div>
+          {menuOpen && (
+            <nav
+              id="mobile-menu"
+              aria-label={t('nav.main')}
+              className="border-t border-line px-4 pb-4"
+            >
+              <ul className="mt-2 grid gap-1">
+                {items.map((item) => (
+                  <li key={item.to}>
+                    <NavLink to={item.to} end={item.end} className={linkClass}>
+                      {t(item.key)}
+                    </NavLink>
+                  </li>
+                ))}
+                <li>
+                  <Button variant="ghost" className="w-full justify-start" onClick={handleSignOut}>
+                    {t('nav.signOut')}
+                  </Button>
                 </li>
-              ))}
-              <li>
-                <Button variant="ghost" className="w-full justify-start" onClick={handleSignOut}>
-                  {t('nav.signOut')}
-                </Button>
-              </li>
-            </ul>
-            <LanguageSwitcher className="mt-3" />
-          </nav>
+              </ul>
+              <LanguageSwitcher className="mt-3" />
+            </nav>
+          )}
+        </header>
+        {!online && (
+          <p role="status" className="bg-ink px-4 py-2 text-center text-cream">
+            {t('pages.offline')}
+          </p>
         )}
-      </header>
-      {!online && (
-        <p role="status" className="bg-ink px-4 py-2 text-center text-cream">
-          {t('pages.offline')}
-        </p>
-      )}
-      {user && !user.isEmailVerified && <VerifyEmailBanner email={user.email} />}
-      <main
-        id="main"
-        ref={mainRef}
-        tabIndex={-1}
-        className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 outline-none sm:px-6"
-      >
-        <Outlet />
-      </main>
-      <footer className="border-t border-line bg-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4 text-sm text-ink-muted sm:px-6">
-          <p>{t('app.notCertified')}</p>
-          <LanguageSwitcher className="hidden lg:flex" />
-        </div>
-      </footer>
+        {user && !user.isEmailVerified && <VerifyEmailBanner email={user.email} />}
+        <main
+          id="main"
+          ref={mainRef}
+          tabIndex={-1}
+          className="w-full max-w-6xl flex-1 px-4 py-8 outline-none sm:px-6 lg:px-9"
+        >
+          <Outlet />
+        </main>
+        <footer className="border-t border-line">
+          <p className="px-4 py-4 text-sm text-ink-muted sm:px-6 lg:px-9">
+            {t('app.notCertified')}
+          </p>
+        </footer>
+      </div>
       {status === 'reauth' && <ReauthDialog />}
     </div>
   );

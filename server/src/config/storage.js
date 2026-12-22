@@ -104,6 +104,27 @@ export function cloudinarySignature(params, apiSecret) {
 /** Folder for AnnMitra documents in the Cloudinary account. */
 export const CLOUDINARY_FOLDER = 'annmitra/documents';
 
+/**
+ * Storage namespaces (PHASE-4-PLAN §15.1): each has its own Cloudinary folder and development
+ * sub-folder, so donation photos never share a folder with verification documents. `documents`
+ * is the Phase 3 default and keeps its existing paths.
+ */
+export const STORAGE_NAMESPACES = Object.freeze({
+  documents: { cloudinaryFolder: CLOUDINARY_FOLDER, diskSubdir: '' },
+  'donation-photos': {
+    cloudinaryFolder: 'annmitra/donation-photos',
+    diskSubdir: 'donation-photos',
+  },
+});
+
+/** @param {string} namespace */
+function namespaceSettings(namespace) {
+  if (!Object.hasOwn(STORAGE_NAMESPACES, namespace)) {
+    throw new Error(`Unknown storage namespace: ${namespace}`);
+  }
+  return STORAGE_NAMESPACES[namespace];
+}
+
 /** How long a signed download request stays valid (seconds). */
 const DOWNLOAD_TTL_SECONDS = 60;
 
@@ -114,14 +135,14 @@ const CLOUDINARY_TIMEOUT_MS = 30_000;
  * Cloudinary storage over its REST API (no SDK, ADR-0014). Files are uploaded as `raw`
  * resources with the `authenticated` delivery type, so no public URL serves them.
  * @param {{ cloudName: string, apiKey: string, apiSecret: string }} settings
- * @param {{ fetch?: typeof fetch, now?: () => number }} [deps]
+ * @param {{ fetch?: typeof fetch, now?: () => number, folder?: string }} [deps]
  */
 export function createCloudinaryStorage(
   { cloudName, apiKey, apiSecret },
-  { fetch: fetchImpl = fetch, now = () => Date.now() } = {},
+  { fetch: fetchImpl = fetch, now = () => Date.now(), folder = CLOUDINARY_FOLDER } = {},
 ) {
   const api = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/raw`;
-  const publicId = (key) => `${CLOUDINARY_FOLDER}/${key}`;
+  const publicId = (key) => `${folder}/${key}`;
   const timestamp = () => Math.floor(now() / 1000);
   const timeout = () => AbortSignal.timeout(CLOUDINARY_TIMEOUT_MS);
   const signed = (params) => ({
@@ -198,9 +219,14 @@ export function createCloudinaryStorage(
  * The storage for a validated config: Cloudinary when configured (always in production,
  * where `parseEnv` requires it), otherwise disk in development and memory in tests.
  * @param {import('./env.js').AppConfig} config
+ * @param {{ namespace?: keyof typeof STORAGE_NAMESPACES }} [options] `documents` by default
  */
-export function createStorage(config) {
-  if (config.cloudinary) return createCloudinaryStorage(config.cloudinary);
+export function createStorage(config, { namespace = 'documents' } = {}) {
+  const { cloudinaryFolder, diskSubdir } = namespaceSettings(namespace);
+  if (config.cloudinary) {
+    return createCloudinaryStorage(config.cloudinary, { folder: cloudinaryFolder });
+  }
   if (config.isProduction) throw new Error('createStorage: Cloudinary is required in production');
-  return config.nodeEnv === 'test' ? createMemoryStorage() : createDiskStorage();
+  if (config.nodeEnv === 'test') return createMemoryStorage();
+  return createDiskStorage(diskSubdir ? join(DEFAULT_DEV_UPLOAD_DIR, diskSubdir) : undefined);
 }

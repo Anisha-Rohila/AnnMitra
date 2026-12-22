@@ -129,7 +129,7 @@ describe('recordAudit', () => {
     it.each([
       ['an unknown action', { action: 'user.deleted' }, 'UNKNOWN_ACTION'],
       ['a missing action', { action: undefined }, 'UNKNOWN_ACTION'],
-      ['an unknown entity', { entity: 'donation' }, 'UNKNOWN_ENTITY'],
+      ['an unknown entity', { entity: 'pickup' }, 'UNKNOWN_ENTITY'],
       ['a missing entityId', { entityId: undefined }, 'INVALID_ENTITY_ID'],
       ['an empty entityId', { entityId: '' }, 'INVALID_ENTITY_ID'],
       ['an over-long entityId', { entityId: 'x'.repeat(65) }, 'INVALID_ENTITY_ID'],

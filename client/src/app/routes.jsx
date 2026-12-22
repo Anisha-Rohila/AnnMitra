@@ -21,6 +21,7 @@ const auth = (element) => <AuthLayout>{element}</AuthLayout>;
 const lazyPage = (load, name) => async () => ({ Component: (await load())[name] });
 const pages = {
   profile: lazyPage(() => import('../features/profile/ProfilePage.jsx'), 'ProfilePage'),
+  postFood: lazyPage(() => import('../features/donations/PostFoodPage.jsx'), 'PostFoodPage'),
   organization: lazyPage(
     () => import('../features/organizations/OrganizationPage.jsx'),
     'OrganizationPage',
@@ -39,6 +40,14 @@ const pages = {
     'VolunteerReviewPage',
   ),
   settings: lazyPage(() => import('../features/admin/SettingsPage.jsx'), 'SettingsPage'),
+  myDonations: lazyPage(
+    () => import('../features/donations/MyDonationsPage.jsx'),
+    'MyDonationsPage',
+  ),
+  foodSafetyRules: lazyPage(
+    () => import('../features/donations/FoodSafetyRulesPage.jsx'),
+    'FoodSafetyRulesPage',
+  ),
 };
 
 /** All routes (PHASE-2 §5, PHASE-3 §5). Role gates are navigation only. */
@@ -70,8 +79,17 @@ export const routes = [
               { path: '/sessions', element: <SessionsPage /> },
               { path: '/security', element: <ChangePasswordPage /> },
               {
+                // Fail-closed (owner-approved 2026-12-22): renders the form, never sends it.
+                element: <RequireRole roles={[ROLES.DONOR]} />,
+                children: [{ path: '/donations/new', lazy: pages.postFood }],
+              },
+              {
                 element: <RequireRole roles={[ROLES.NGO, ROLES.PARTNER, ROLES.DONOR]} />,
                 children: [{ path: '/organization', lazy: pages.organization }],
+              },
+              {
+                element: <RequireRole roles={[ROLES.DONOR]} />,
+                children: [{ path: '/donations/mine', lazy: pages.myDonations }],
               },
               {
                 element: <RequireRole roles={[ROLES.VOLUNTEER]} />,
@@ -84,6 +102,7 @@ export const routes = [
                   { path: '/admin/organizations/:id', lazy: pages.orgReview },
                   { path: '/admin/volunteers/:id', lazy: pages.volunteerReview },
                   { path: '/admin/settings', lazy: pages.settings },
+                  { path: '/admin/food-safety-rules', lazy: pages.foodSafetyRules },
                 ],
               },
               { path: '*', element: <NotFoundPage /> },

@@ -26,6 +26,15 @@ export const AUDIT_ACTIONS = Object.freeze({
   VERIFICATION_APPROVED: 'verification.approved',
   VERIFICATION_REJECTED: 'verification.rejected',
   CONFIG_UPDATED: 'system_config.updated',
+  // Phase 4 (PHASE-4 §9, ADR-0015 D16). Entries hold ids, versions and the approval reference.
+  FOOD_SAFETY_RULE_CREATED: 'food_safety_rule.created',
+  FOOD_SAFETY_RULE_VERSIONED: 'food_safety_rule.versioned',
+  FOOD_SAFETY_RULE_ACTIVATED: 'food_safety_rule.activated',
+  FOOD_SAFETY_RULE_DEACTIVATED: 'food_safety_rule.deactivated',
+  // Phase 4 (PHASE-4 §9). Ids, counts and states only: never address, notes, names or photos.
+  // `donation.expired` is not here: it has no request and needs ADR-0015 D17.
+  DONATION_CREATED: 'donation.created',
+  DONATION_CANCELLED: 'donation.cancelled',
 });
 
 /** @readonly */
@@ -34,6 +43,8 @@ export const AUDIT_ENTITIES = Object.freeze({
   SESSION: 'session',
   ORGANIZATION: 'organization',
   SYSTEM_CONFIG: 'system_config',
+  FOOD_SAFETY_RULE: 'food_safety_rule',
+  DONATION: 'donation',
 });
 
 /**

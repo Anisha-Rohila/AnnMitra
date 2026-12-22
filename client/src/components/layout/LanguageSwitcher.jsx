@@ -5,7 +5,8 @@ import { changeLanguage, selectableLocales, useLocaleStore } from '../../i18n/in
  * Language choice (ADR-0009): published locales only; drafts appear only in development or a
  * preview build, labelled "(draft)". With one language nothing is shown.
  */
-export function LanguageSwitcher({ className = '' }) {
+/** `compact`: smaller pills for the narrow desktop sidebar (still a 44 px target height). */
+export function LanguageSwitcher({ className = '', compact = false }) {
   const { t, i18n } = useTranslation();
   const published = useLocaleStore((state) => state.published);
   const locales = selectableLocales(published);
@@ -26,7 +27,7 @@ export function LanguageSwitcher({ className = '' }) {
             lang={locale}
             aria-pressed={active}
             onClick={() => changeLanguage(locale)}
-            className={`min-h-11 rounded-full px-4 text-sm font-semibold ring-1 ring-inset ${
+            className={`min-h-11 rounded-full ${compact ? 'px-3 text-xs' : 'px-4 text-sm'} font-semibold ring-1 ring-inset ${
               active
                 ? 'bg-primary text-white ring-primary'
                 : 'bg-white text-ink ring-line hover:bg-panel'

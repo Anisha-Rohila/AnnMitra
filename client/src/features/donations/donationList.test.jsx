@@ -1,0 +1,150 @@
+import { describe, expect, it, vi } from 'vitest';
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { axeViolations } from '../../test/axe.js';
+import { DonationList, LIST_LABELS } from './DonationList.jsx';
+import { REQUEST_FAILED } from './copy.js';
+
+const item = (id, status = 'listed') => ({
+  id,
+  status,
+  items: [{ name: `Biscuits ${id}`, category: 'packaged_sealed' }],
+  servings: 10,
+  storage: 'room_temperature',
+  safeUntil: '2026-12-23T18:30:00.000Z',
+  pickupWindow: { start: '2026-12-23T04:30:00.000Z', end: '2026-12-23T06:30:00.000Z' },
+});
+const data = (items, extra = {}) => ({
+  items,
+  total: items.length,
+  page: 1,
+  pageSize: 20,
+  serverTime: '2026-12-23T12:00:00.000Z',
+  ...extra,
+});
+const noop = () => {};
+
+describe('DonationList', () => {
+  it('shows a labelled loading state', () => {
+    render(<DonationList state="loading" onRetry={noop} onCancel={noop} onPage={noop} />);
+    expect(screen.getByText(LIST_LABELS.loading)).toBeInTheDocument();
+  });
+
+  it('shows an error with a working retry', async () => {
+    const onRetry = vi.fn();
+    render(<DonationList state="error" onRetry={onRetry} onCancel={noop} onPage={noop} />);
+    await userEvent.click(screen.getByRole('button', { name: LIST_LABELS.retry }));
+    expect(onRetry).toHaveBeenCalledOnce();
+  });
+
+  it('shows an empty state', () => {
+    render(
+      <DonationList state="ready" data={data([])} onRetry={noop} onCancel={noop} onPage={noop} />,
+    );
+    expect(screen.getByText(LIST_LABELS.empty)).toBeInTheDocument();
+  });
+
+  it('offers cancel only for listed donations and asks for confirmation first', async () => {
+    const onCancel = vi.fn().mockResolvedValue(undefined);
+    const { container } = render(
+      <DonationList
+        state="ready"
+        data={data([item('a'), item('b', 'cancelled'), item('c', 'expired')])}
+        onRetry={noop}
+        onCancel={onCancel}
+        onPage={noop}
+      />,
+    );
+    const buttons = screen.getAllByRole('button', { name: LIST_LABELS.cancel });
+    expect(buttons).toHaveLength(1);
+    // Every status is shown in words; expiry is never described as "unsafe" (ADR-0015 D15).
+    for (const label of ['Listed', 'Cancelled', 'Use-by time passed']) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+    await userEvent.click(buttons[0]);
+    expect(onCancel).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: LIST_LABELS.keep }));
+    expect(onCancel).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: LIST_LABELS.cancel }));
+    await userEvent.click(screen.getByRole('button', { name: LIST_LABELS.confirm }));
+    expect(onCancel).toHaveBeenCalledWith('a');
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it('shows the server conflict message when the cancel loses a race', async () => {
+    const onCancel = vi.fn().mockRejectedValue({ code: 'DONATION_STATE_CONFLICT' });
+    render(
+      <DonationList
+        state="ready"
+        data={data([item('a')])}
+        onRetry={noop}
+        onCancel={onCancel}
+        onPage={noop}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: LIST_LABELS.cancel }));
+    await userEvent.click(screen.getByRole('button', { name: LIST_LABELS.confirm }));
+    expect(await screen.findByText(/already been cancelled/)).toBeInTheDocument();
+  });
+
+  it.each(['NETWORK_ERROR', 'INTERNAL_ERROR', 'RATE_LIMITED'])(
+    'shows the request-failed message (not a field message) when a cancel fails with %s',
+    async (code) => {
+      const onCancel = vi.fn().mockRejectedValue({ code });
+      render(
+        <DonationList
+          state="ready"
+          data={data([item('a')])}
+          onRetry={noop}
+          onCancel={onCancel}
+          onPage={noop}
+        />,
+      );
+      await userEvent.click(screen.getByRole('button', { name: LIST_LABELS.cancel }));
+      await userEvent.click(screen.getByRole('button', { name: LIST_LABELS.confirm }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(REQUEST_FAILED);
+      expect(screen.queryByText('Check this field.')).not.toBeInTheDocument();
+    },
+  );
+
+  it('pages with the server total and disables out-of-range buttons', async () => {
+    const onPage = vi.fn();
+    render(
+      <DonationList
+        state="ready"
+        data={data([item('a')], { total: 41 })}
+        onRetry={noop}
+        onCancel={noop}
+        onPage={onPage}
+      />,
+    );
+    expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: LIST_LABELS.previous })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: LIST_LABELS.next }));
+    expect(onPage).toHaveBeenCalledWith(2);
+  });
+
+  it('sends one cancel for a double click, and keeps "Keep" disabled while it runs', async () => {
+    let finish;
+    const onCancel = vi.fn(() => new Promise((resolve) => (finish = resolve)));
+    render(
+      <DonationList
+        state="ready"
+        data={data([item('a')])}
+        onRetry={noop}
+        onCancel={onCancel}
+        onPage={noop}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: LIST_LABELS.cancel }));
+    const confirm = screen.getByRole('button', { name: LIST_LABELS.confirm });
+    act(() => {
+      confirm.click();
+      confirm.click();
+    });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: LIST_LABELS.keep })).toBeDisabled();
+    await act(async () => finish());
+    expect(screen.queryByRole('button', { name: LIST_LABELS.keep })).toBeNull();
+  });
+});
