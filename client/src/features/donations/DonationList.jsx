@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../components/ui/Button.jsx';
 import { Alert, Spinner } from '../../components/ui/Feedback.jsx';
 import { DonationSummary } from './DonationSummary.jsx';
@@ -38,6 +38,28 @@ export function DonationList({ state, data, onRetry, onCancel, onPage }) {
   const [cancelling, setCancelling] = useState(null);
   const [cancelError, setCancelError] = useState(null);
   const singleFlight = useSingleFlight();
+  // Keyboard focus would be lost when the confirmation replaces the button that had it (B1), so
+  // the handler that swaps them names the element to focus once the new markup has rendered.
+  const focusTargets = useRef(new Map());
+  const pendingFocus = useRef(null);
+  useEffect(() => {
+    const key = pendingFocus.current;
+    if (key === null) return;
+    pendingFocus.current = null;
+    focusTargets.current.get(key)?.focus();
+  });
+  const focusTarget = (key) => (element) => {
+    if (element) focusTargets.current.set(key, element);
+    else focusTargets.current.delete(key);
+  };
+  const openConfirm = (id) => {
+    pendingFocus.current = `keep:${id}`;
+    setConfirming(id);
+  };
+  const closeConfirm = (id, focusKey) => {
+    pendingFocus.current = `${focusKey}:${id}`;
+    setConfirming(null);
+  };
 
   if (state === 'loading') return <Spinner label={LIST_LABELS.loading} />;
   if (state === 'error') {
@@ -59,7 +81,8 @@ export function DonationList({ state, data, onRetry, onCancel, onPage }) {
       setCancelError(null);
       try {
         await onCancel(id);
-        setConfirming(null);
+        // The listing is no longer cancellable, so focus moves to the listing itself.
+        closeConfirm(id, 'item');
       } catch (error) {
         setCancelError({ id, code: error?.code });
       } finally {
@@ -71,7 +94,12 @@ export function DonationList({ state, data, onRetry, onCancel, onPage }) {
     <div className="space-y-4">
       <ul className="space-y-4">
         {data.items.map((donation) => (
-          <li key={donation.id} className="space-y-2">
+          <li
+            key={donation.id}
+            ref={focusTarget(`item:${donation.id}`)}
+            tabIndex={-1}
+            className="space-y-2"
+          >
             <DonationSummary donation={donation} serverTime={data.serverTime} />
             {cancelError?.id === donation.id && (
               <Alert tone="error" focus>
@@ -95,15 +123,20 @@ export function DonationList({ state, data, onRetry, onCancel, onPage }) {
                     {LIST_LABELS.confirm}
                   </Button>
                   <Button
+                    ref={focusTarget(`keep:${donation.id}`)}
                     variant="ghost"
                     disabled={cancelling === donation.id}
-                    onClick={() => setConfirming(null)}
+                    onClick={() => closeConfirm(donation.id, 'cancel')}
                   >
                     {LIST_LABELS.keep}
                   </Button>
                 </div>
               ) : (
-                <Button variant="secondary" onClick={() => setConfirming(donation.id)}>
+                <Button
+                  ref={focusTarget(`cancel:${donation.id}`)}
+                  variant="secondary"
+                  onClick={() => openConfirm(donation.id)}
+                >
                   {LIST_LABELS.cancel}
                 </Button>
               ))}

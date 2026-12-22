@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { axeViolations } from '../../test/axe.js';
 import { DonationList, LIST_LABELS } from './DonationList.jsx';
@@ -146,5 +146,37 @@ describe('DonationList', () => {
     expect(screen.getByRole('button', { name: LIST_LABELS.keep })).toBeDisabled();
     await act(async () => finish());
     expect(screen.queryByRole('button', { name: LIST_LABELS.keep })).toBeNull();
+  });
+
+  it('keeps keyboard focus inside the cancel confirmation and restores it when it closes (B1)', async () => {
+    const user = userEvent.setup();
+    const props = { state: 'ready', onRetry: noop, onPage: noop };
+    // As on the real page, the cancelled listing is re-fetched before the cancel resolves.
+    const onCancel = vi.fn(async (id) => {
+      view.rerender(
+        <DonationList {...props} data={data([item(id, 'cancelled')])} onCancel={onCancel} />,
+      );
+    });
+    const view = render(<DonationList {...props} data={data([item('a')])} onCancel={onCancel} />);
+
+    await user.tab();
+    expect(screen.getByRole('button', { name: LIST_LABELS.cancel })).toHaveFocus();
+    // Opening the confirmation focuses the safe choice, not the destructive one.
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: LIST_LABELS.keep })).toHaveFocus();
+    // "Keep it" returns focus to the button that opened the confirmation.
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: LIST_LABELS.cancel })).toHaveFocus();
+    expect(onCancel).not.toHaveBeenCalled();
+
+    await user.keyboard('{Enter}');
+    await user.tab({ shift: true });
+    expect(screen.getByRole('button', { name: LIST_LABELS.confirm })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(onCancel).toHaveBeenCalledWith('a');
+    // After a successful cancel the listing itself has focus, not the document body.
+    await waitFor(() => expect(screen.getByRole('listitem')).toHaveFocus());
+    expect(screen.queryByRole('button', { name: LIST_LABELS.cancel })).toBeNull();
+    expect(screen.getByText('Cancelled')).toBeInTheDocument();
   });
 });
