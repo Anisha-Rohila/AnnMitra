@@ -19,3 +19,4 @@ a changed decision gets a new record that supersedes the old one.
 | [0012](0012-data-integrity-and-environment.md) | No fake data; repository outside OneDrive | Accepted |
 | [0013](0013-phase-1-authentication-refinements.md) | Phase 1 auth refinements: 7/30-day sessions, `/api/v1`, change password, rate limits, email-only login, remember me | Accepted |
 | [0014](0014-phase-2-3-client-and-verification.md) | Phase 2 and 3: React Router 7, `glob` override, O1–O4, Playwright, private document storage, verification state machine, organisation model, ClamAV before production, E2E in CI | Accepted |
+| [0015](0015-phase-4-food-safety-and-donations.md) | Phase 4: FSSAI findings, binding-citation food-safety rules (inactive, fail closed), donations, photos (`sharp`), declaration options (not chosen), Use-by vs Best Before | **Proposed** (revision 4; §8 items 1, 6 (Q12 `start_of_day`) and 7 approved; others pending) |

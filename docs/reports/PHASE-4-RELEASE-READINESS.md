@@ -1,0 +1,182 @@
+# Phase 4 release-readiness report (2026-12-22)
+
+Branch `phase-4`, HEAD `a91d862`, all work uncommitted. Local verification only: **no remote CI
+run, no real Cloudinary account, no real MongoDB deployment, no real phone photos.**
+
+## 1. Executive summary
+
+Phase 4 engineering is **ready for owner review**, not for a pilot or production. Donation
+routes are mounted (patch 7), but every post is refused (`DECLARATION_VERSION_INVALID`): no
+declaration is approved, no food-safety rule is active, and the Post food page has no submit
+path. All local checks pass under Node 22.24.0 and Node 26.15.1. What blocks posting is legal
+and food-safety approval, not engineering.
+
+| State                                    | Items                                                                                                    |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Implemented and tested locally           | Rule administration, safety check, donation create/list/read/cancel, photo pipeline, idempotency, wiring, Post food (closed), My listings, expiry functions, export and orphan-report functions |
+| Tested against a real external service   | None (Cloudinary, production MongoDB, SMTP and phone photos are untested)                                  |
+| Pending owner approval                   | Declaration wording, C2–C4 rules, D17, connecting Post food submit, retention periods, translations        |
+| Not implemented (by decision)            | Expiry schedule, export route, orphan deletion, Phase 5 (offers, allocation, Socket.IO)                    |
+
+## 2. Tests and actual results
+
+Windows 11, one worker, suites run one at a time.
+
+| Check                                    | Node 22.24.0                     | Node 26.15.1        |
+| ---------------------------------------- | -------------------------------- | ------------------- |
+| Prettier, ESLint, `git diff --check`     | pass (rerun after doc formatting) | pass                |
+| Shared                                   | 320 passed                       | 320 passed          |
+| Server | 964 passed | 964 passed |
+| Real `sharp` (2 files)                   | 10 passed                        | 10 passed           |
+| Client                                   | 400 passed                       | 400 passed          |
+| Production build                         | pass                             | pass                |
+| Playwright (Chrome)                      | 7 passed                         | 7 passed            |
+| `npm audit` / `npm audit --omit=dev`     | 0 / 0 vulnerabilities            | —                   |
+
+Failures seen today: one combined run was **stopped by the system for low memory** (not a test
+failure) and rerun in parts; one format check failed because a document had not been formatted
+yet (fixed, rerun). No test failed.
+
+Both runtimes give the same final server count (964); Node 26 was rerun at the freeze.
+
+## 3. Threat model and security findings
+
+| Threat                              | Entry point                         | Existing protection                                                                                  | Evidence                                                      | Remaining risk                                   |
+| ----------------------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------ |
+| Donor account compromise            | `/auth/*`                           | bcrypt, login/IP rate limits, rotating refresh sessions, reuse detection (Phases 1–2)               | `auth*.test.js`                                               | No MFA (approved Phase 1 scope)                  |
+| Role escalation (NGO, volunteer)    | donation and rule routes            | `authorize(...)` on every route; role is server-side                                                 | `donations.test.js` role matrix, `foodSafetyRules.test.js`   | —                                                |
+| Cross-user access / IDOR            | `/donations/:id`, cancel, photo     | owner filter; 404 (not 403) for others so ids cannot be probed                                       | "another donor and an NGO get 404 / 403"                      | —                                                |
+| Malicious uploads                   | `POST /donations` multipart         | byte-sniffed type only; 5 MiB; 1–4 files; 1 text field; parts limit; pixel limit from header; `sharp` `failOn:'warning'`, re-encode | `donations.domain`, `photoProcessor*`, `realPhotos`, multipart abuse tests | Real phone photos untested                       |
+| Storage URL exposure                | photo route                         | Cloudinary `authenticated` type; photos served only through the authorised route                     | `storage.test.js`, `phase4-wiring`                            | Not tested against real Cloudinary               |
+| Replay / idempotency abuse          | `Idempotency-Key`                   | per-donor unique key + request fingerprint; reuse with other body → `IDEMPOTENCY_KEY_REUSED`        | concurrent-retry tests                                        | —                                                |
+| Rate-limit bypass                   | all API                             | global per-IP limit; per-user upload limit                                                           | `http-baseline`, `phase4-patch2` (exact 429)                  | Behind a proxy, needs correct `TRUST_PROXY`      |
+| Token misuse                        | `Authorization` header              | short-lived JWT, session check, password-change invalidation (Phase 1)                               | `auth*.test.js`                                               | —                                                |
+| Admin rule manipulation             | `/admin/food-safety-rules`          | admin only; activation needs a binding citation and approval reference; audited                     | `foodSafetyRules.test.js`                                     | A genuine approval reference cannot be verified by software (documented) |
+| Audit-log leakage / tampering       | audit writes                        | no rationale/citation text, no storage keys; append-only API; written in the same transaction       | `audit.service.test.js`, export test                          | IP retention undecided                           |
+| Partial transactions                | create, cancel, expire, activate    | MongoDB transactions; photo cleanup on failure; unknown commit keeps photos and logs                 | storage-failure and audit-failure tests                       | Orphans possible after unknown commits (report exists, no deletion) |
+| Malformed input                     | all bodies and queries              | strict Zod schemas, `sanitizeFilter`, operator objects refused, duplicate `page` refused             | adversarial tests                                             | —                                                |
+
+**No new vulnerability was found in this audit** (manual code review plus the automated tests
+named above; no penetration test or external scanner was run). Severity of open items: none critical or high;
+the medium items are the untested external services (Cloudinary, real photos) and the undecided
+retention of IP addresses and orphan photos.
+
+## 4. Fixes applied today
+
+| Issue                                                                 | Fix                                                                                    | Evidence                                     |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | -------------------------------------------- |
+| Malformed rule data (`[{}]`, `[null]`) could count as a rule or crash Post food | `availablePairs` accepts only known category and storage values                        | 5 tests; 4 fail without the fix              |
+| Post food could validate on a forced submit while closed              | `submit` returns before validation while closed                                         | forced-submit test fails without the guard   |
+| Patch 7 file had CRLF line endings and a cp1252 byte                  | re-encoded as UTF-8 / LF                                                               | `git apply --check --whitespace=error`       |
+
+Tests added (no code change needed): exact response fields for every donation endpoint; My
+listings empty, past the last page, repeated `page`; expiry at exactly the use-by instant and
+never for cancelled listings; status labels; wrong-name file field, extra text field and
+non-multipart body refused with nothing stored. The extra-field test passes even without the
+service's own check, because multer's `fields: 1` refuses first: two layers, one test.
+
+## 5. Privacy and data lifecycle
+
+| Data                                    | Purpose                         | Where                       | Who can read via API                    | Logged?                 | Retention         |
+| --------------------------------------- | ------------------------------- | --------------------------- | --------------------------------------- | ----------------------- | ----------------- |
+| Name, email, phone                      | account, contact                | `users`                     | self; admin                             | no                      | **undecided**     |
+| Password hash                           | sign-in                         | `users`                     | never                                   | no                      | account lifetime  |
+| User and organisation location, address | pickup, Phase 5 matching        | `users`, `organizations`    | self; admin                             | no                      | **undecided**     |
+| Verification documents                  | organisation verification       | Cloudinary `documents`      | owner; admin                            | no                      | **undecided**     |
+| Donation address, location, notes       | pickup                          | `donations`                 | owner; admin                            | no                      | **undecided**     |
+| Donation photos (EXIF/GPS removed)      | listing                         | Cloudinary `donation-photos`| owner; admin                            | key never logged        | **undecided**     |
+| IP address | security audit | `auditlogs`, `sessions` | no API (database only; no audit-log read route exists) | no | audit logs **undecided**; sessions removed by TTL on `absoluteExpiresAt` |
+| Idempotency key and fingerprint         | duplicate protection            | `donations`                 | never                                   | no                      | with the donation |
+
+No unnecessary collection found (manual review of the models, not an automated check). Phase 5 must keep the exact address hidden until a collector
+accepts (stated in the Post food copy). No deletion or retention change was made.
+
+## 6. Accessibility
+
+Automated: axe assertions in 10 client test files (sign-in, Phase 3 screens, Post food, My
+listings, donation form and list, rule admin, and the unrouted live pickup preview). Manual, in
+Chrome: Post food and My listings at 390 and 1280 px had no horizontal overflow and no console
+errors (login was compared by screenshot only); reduced motion shows content immediately with no animation. Keyboard: tabbing
+through Post food and pressing Enter on every control sent nothing. **Not done:** a tablet
+viewport check and a manual screen-reader pass.
+
+## 7. Performance
+
+| Query                         | Index                                  | Finding                                                                                     | Priority |
+| ----------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------- | -------- |
+| My listings                   | `{ donor, createdAt: -1 }`             | index-backed sort and skip; page size fixed at 20                                           | —        |
+| Expiry sweep                  | `{ status, safeUntil }`                | index-backed, batch limit                                                                   | —        |
+| Idempotency lookup            | partial unique `{ donor, idempotencyKey }` | index-backed                                                                            | —        |
+| Orphan-photo report           | none on `photos.storageKey`            | batched `$in` scans; report-only and not mounted. An index would add one multikey entry per photo on every write | P2       |
+| Donor export                  | `{ donor, createdAt }`                 | unbounded by design (all of one donor's listings); tested with 250                         | P2       |
+
+No load test was run.
+
+## 8. Dependencies
+
+`npm audit`: 0 vulnerabilities (all and production-only). No unused runtime dependency (font
+packages are imported in `client/src/styles/fonts.js`). One native package: `sharp` 0.35.6 (exact
+pin); the lockfile includes Windows and Linux x64 binaries, so `npm ci` works on CI's ubuntu
+runner. No upgrade was made. An SBOM was not generated (would need an extra tool).
+
+## 9. Operational readiness
+
+Developer setup and troubleshooting: `docs/DEVELOPMENT.md`. Environment variables:
+`.env.example` (no real values); production refuses to start without SMTP and Cloudinary.
+
+Before a pilot (none done):
+
+- [ ] MongoDB replica set (transactions are required).
+- [ ] Cloudinary account with a private `annmitra/donation-photos` folder; live upload, read, delete test.
+- [ ] Credentials in a secret store.
+- [ ] Backups and a **tested** restore.
+- [ ] Alerts on `donation_photo_processing_failed`, `donation_photo_cleanup_failed`, `donation_commit_unknown`.
+- [ ] CI run on ubuntu / Node 22.
+- [ ] Rollback plan: `git apply -R` of patches 6 → 7 → 3; no migrations to undo.
+
+Incident notes (from code reading; only the storage case is tested): database unreachable at
+startup → the server logs and exits (`server.js`); a connection lost later is **not tested**;
+storage down → 503 and stored photos are cleaned up (tested: "removes already stored photos
+when storage fails part-way"); authentication secret
+leak → rotate `JWT_ACCESS_SECRET` (invalidates current access tokens) and revoke sessions in the
+database (refresh sessions are stored there, not signed with that secret).
+
+## 10. Owner decisions required
+
+1. Declaration wording (after legal review).
+2. C2–C4 food-safety rules.
+3. D17 (request-less audit), before any expiry schedule.
+4. Connecting Post food's submit.
+5. Retention periods (accounts, donations, photos, IP addresses, orphans).
+6. Hindi and Punjabi translations of the Phase 4 text.
+
+## 11. Commands used
+
+```sh
+npm run format:check; npm run lint; git diff --check
+(cd shared && npx vitest run)
+(cd server && npx vitest run --maxWorkers=1)
+(cd server && npx vitest run tests/unit/photoProcessor.sharp.test.js tests/integration/donations.realPhotos.test.js)
+(cd client && npx vitest run --maxWorkers=1)
+npm run build; (cd client && npm run test:e2e)
+npm audit; npm audit --omit=dev
+```
+
+Node 22: the same commands with the official Node 22.24.0 zip first on `PATH`.
+
+## 12. Git status
+
+Nothing staged, committed or pushed. See the final report in the conversation for the file list.
+
+## 13. Evidence notes (freeze check, 2026-12-22)
+
+Every row in §3 names its test file; claims checked against code during the freeze: per-user
+upload limiter wired for `POST /donations` (`app.js` `uploadLimiter: auth.limiters.uploads`);
+refresh-token reuse detection (`session.service.js`); activation needs a binding citation and an
+approval reference (`foodSafety.service.js`, tests "requires an approval reference", "refuses a
+rule without a binding citation"); page size 20 (`MY_DONATIONS_PAGE_SIZE`).
+
+**Not verified by any test or real run:** Cloudinary (`authenticated` delivery is asserted on the
+request the code builds, never against a real account), production MongoDB, SMTP delivery, real
+phone photos, CI on ubuntu, behaviour after a lost database connection, screen readers, tablet
+layout, performance under load.

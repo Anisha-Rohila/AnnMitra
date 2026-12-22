@@ -152,6 +152,13 @@ Exit codes: `0` when the admin was created or one already exists; `1` for invali
 email owned by another account, a missing password with no terminal, an invalid server
 environment, or a database error. Output never includes the password, email or phone.
 
+## Donations and food-safety rules (Phase 4)
+
+`/api/v1/donations` (post, `mine`, read, cancel, photo) and `/api/v1/food-safety-rules` (plus
+`/api/v1/admin/food-safety-rules`) are documented in `docs/phases/PHASE-4.md`. Donation routes
+are mounted, but every post is refused (`DECLARATION_VERSION_INVALID`) until a declaration is
+approved and a cited rule is active (ADR-0015).
+
 ## Audit log
 
 Security events are appended to `AuditLog` (register, email verified, login success and

@@ -155,6 +155,10 @@ After an NGO/partner accepts:
 - **FSSAI:** default rule values are set only after reading the official text of the
   FSS (Recovery and Distribution of Surplus Food) Regulations, 2019 and later amendments
   (ADR-0011). Done before Phase 4.
+  - The findings and proposed rules are in
+    [ADR-0015](decisions/0015-phase-4-food-safety-and-donations.md) (**proposed**, not accepted).
+    The regulations set no hour limits. No rule is active or seeded until the owner approves it
+    individually, and until then posting fails closed.
 
 ## 7. UI/UX
 

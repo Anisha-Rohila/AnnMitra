@@ -1,0 +1,167 @@
+diff --git a/server/src/app.js b/server/src/app.js
+index 1e0d613..27618f5 100644
+--- a/server/src/app.js
++++ b/server/src/app.js
+@@ -24,6 +24,9 @@ import { createUsersRouter } from './modules/users/users.routes.js';
+ import { createAdminService } from './modules/admin/admin.service.js';
+ import { createAdminRouter } from './modules/admin/admin.routes.js';
+ import { createConfigRouter } from './modules/systemConfig/config.routes.js';
++import { recordAudit } from './modules/audit/audit.service.js';
++import { createFoodSafetyRuleService } from './modules/foodSafety/foodSafety.service.js';
++import { createFoodSafetyRouters } from './modules/foodSafety/foodSafety.routes.js';
+ 
+ /** JSON body limit for `/api/v1` (PHASE-1 §5). */
+ export const JSON_BODY_LIMIT = '10kb';
+@@ -94,6 +97,9 @@ export function createApp({
+     verification,
+     organizations: createOrganizationService(),
+     admin: createAdminService({ verification, emailSender: sender, config }),
++    // Phase 4 (ADR-0015 D16): rules are created inactive; activation needs a binding citation
++    // and an approval reference. No rule is seeded.
++    foodSafetyRules: createFoodSafetyRuleService({ audit: recordAudit }),
+   };
+ 
+   const app = express();
+@@ -167,6 +173,13 @@ function createApiV1Router(auth, mountApiV1) {
+   router.use('/config', createConfigRouter());
+   router.use('/users', createUsersRouter(auth));
+   router.use('/organizations', createOrganizationRouter(auth));
++  const foodSafety = createFoodSafetyRouters({
++    authenticate: auth.authenticate,
++    rules: auth.foodSafetyRules,
++  });
++  router.use('/food-safety-rules', foodSafety.donorRouter);
++  // Before /admin, whose router authenticates every request it sees.
++  router.use('/admin/food-safety-rules', foodSafety.adminRouter);
+   router.use('/admin', createAdminRouter(auth));
+   mountApiV1?.(router, { authenticate: auth.authenticate });
+ 
+diff --git a/server/src/modules/audit/audit.constants.js b/server/src/modules/audit/audit.constants.js
+index 2893605..864d477 100644
+--- a/server/src/modules/audit/audit.constants.js
++++ b/server/src/modules/audit/audit.constants.js
+@@ -26,6 +26,11 @@ export const AUDIT_ACTIONS = Object.freeze({
+   VERIFICATION_APPROVED: 'verification.approved',
+   VERIFICATION_REJECTED: 'verification.rejected',
+   CONFIG_UPDATED: 'system_config.updated',
++  // Phase 4 (PHASE-4 §9, ADR-0015 D16). Entries hold ids, versions and the approval reference.
++  FOOD_SAFETY_RULE_CREATED: 'food_safety_rule.created',
++  FOOD_SAFETY_RULE_VERSIONED: 'food_safety_rule.versioned',
++  FOOD_SAFETY_RULE_ACTIVATED: 'food_safety_rule.activated',
++  FOOD_SAFETY_RULE_DEACTIVATED: 'food_safety_rule.deactivated',
+ });
+ 
+ /** @readonly */
+@@ -34,6 +39,7 @@ export const AUDIT_ENTITIES = Object.freeze({
+   SESSION: 'session',
+   ORGANIZATION: 'organization',
+   SYSTEM_CONFIG: 'system_config',
++  FOOD_SAFETY_RULE: 'food_safety_rule',
+ });
+ 
+ /**
+diff --git a/server/tests/integration/foodSafetyRules.test.js b/server/tests/integration/foodSafetyRules.test.js
+index e5a8e39..86a13f1 100644
+--- a/server/tests/integration/foodSafetyRules.test.js
++++ b/server/tests/integration/foodSafetyRules.test.js
+@@ -3,7 +3,6 @@ import mongoose from 'mongoose';
+ import { clearDatabase, startTestDatabase } from '../helpers/db.js';
+ import { buildTestApp } from '../helpers/auth.js';
+ import { api, signIn } from '../helpers/phase3.js';
+-import { AuditLog } from '../../src/modules/audit/auditLog.model.js';
+ import { FoodSafetyRule } from '../../src/modules/foodSafety/foodSafetyRule.model.js';
+ import {
+   FOOD_SAFETY_AUDIT,
+@@ -501,18 +500,4 @@ describe('fail closed by default', () => {
+     expect(res.body.rules).toEqual([]);
+     expect(await rules.activeRules()).toEqual([]);
+   });
+-
+-  it('the production app does not expose these routes', async () => {
+-    const { app: prodLike } = buildTestApp();
+-    const { token } = await signIn(prodLike, { role: 'admin' });
+-    const res = await api(prodLike, token).get('/admin/food-safety-rules');
+-    expect(res.status).toBe(404);
+-  });
+-
+-  it('writes nothing to the Phase 1 audit log', async () => {
+-    const a = app();
+-    const { client } = await adminClient(a);
+-    await createRule(client);
+-    expect(await AuditLog.countDocuments({ entity: 'food_safety_rule' })).toBe(0);
+-  });
+ });
+diff --git a/server/tests/integration/phase4-patch1.test.js b/server/tests/integration/phase4-patch1.test.js
+new file mode 100644
+index 0000000..20b2829
+--- /dev/null
++++ b/server/tests/integration/phase4-patch1.test.js
+@@ -0,0 +1,68 @@
++import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
++import { clearDatabase, startTestDatabase } from '../helpers/db.js';
++import { buildTestApp } from '../helpers/auth.js';
++import { api, signIn } from '../helpers/phase3.js';
++import { AuditLog } from '../../src/modules/audit/auditLog.model.js';
++import { FoodSafetyRule } from '../../src/modules/foodSafety/foodSafetyRule.model.js';
++
++// Verifies integration patch 1 (PHASE-4-PLAN §15): real mount and real recordAudit.
++let stop;
++beforeAll(async () => {
++  stop = await startTestDatabase('phase4-patch1');
++});
++afterAll(() => stop());
++beforeEach(async () => {
++  await clearDatabase();
++  await FoodSafetyRule.createIndexes();
++});
++
++const rule = {
++  category: 'packaged_sealed',
++  storage: 'room_temperature',
++  basis: 'label_use_by_date',
++  citations: [
++    {
++      source: 'FIXTURE regulation',
++      provision: 'Reg 1',
++      publishedOn: '2020-01-01',
++      url: 'https://example.org/fixture.pdf',
++      binding: true,
++    },
++  ],
++  rationale: 'FIXTURE',
++};
++
++describe('patch 1: rule routes mounted in app.js', () => {
++  it('fails closed with no rules, and admins manage rules through the real audit log', async () => {
++    const { app } = buildTestApp();
++    const donor = api(app, (await signIn(app)).token);
++    expect((await donor.get('/food-safety-rules')).body.rules).toEqual([]);
++    expect((await donor.post('/admin/food-safety-rules').send(rule)).status).toBe(403);
++
++    const admin = api(app, (await signIn(app, { role: 'admin' })).token);
++    const created = await admin.post('/admin/food-safety-rules').send(rule);
++    expect(created.status).toBe(201);
++    expect(created.body.rule.active).toBe(false);
++    const id = created.body.rule.id;
++    expect((await admin.post(`/admin/food-safety-rules/${id}/activate`).send({})).status).toBe(400);
++    expect((await donor.get('/food-safety-rules')).body.rules).toEqual([]);
++
++    const activated = await admin
++      .post(`/admin/food-safety-rules/${id}/activate`)
++      .send({ approvalReference: 'TEST ONLY' });
++    expect(activated.status).toBe(200);
++    expect((await donor.get('/food-safety-rules')).body.rules).toHaveLength(1);
++
++    const actions = (await AuditLog.find({ entity: 'food_safety_rule' }).lean()).map(
++      (e) => e.action,
++    );
++    expect(actions).toEqual(['food_safety_rule.created', 'food_safety_rule.activated']);
++  });
++
++  it('keeps the Phase 3 admin router working next to the new mount', async () => {
++    const { app } = buildTestApp();
++    const admin = api(app, (await signIn(app, { role: 'admin' })).token);
++    expect((await admin.get('/admin/config')).status).toBe(200);
++    expect((await api(app, (await signIn(app)).token).get('/admin/config')).status).toBe(403);
++  });
++});
