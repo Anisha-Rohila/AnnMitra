@@ -241,3 +241,16 @@ limit when the machine is busy. §14.1 stays open; test timeouts were not change
   Not fixed; needs an owner decision before any pilot.
 - Everything in §10 and the pilot checklist is unchanged: no declaration or rule is approved, so
   every post is still refused, and nothing here is ready for a pilot or production.
+
+## 16. Finding 2 mitigation (2026-12-23)
+
+A donor may now have at most 2 posts in progress; a third is refused with 429 `RATE_LIMITED`
+before its body is read (PHASE-4 §6, PHASE-4-PLAN §44). The overall limit of 6 and the 120 s
+upload deadline are unchanged. Local verification only (Windows, Node 26.15.1): `npm run check`
+passed with shared 325, server 1028 and client 406; CI has not run on this change.
+
+**Status of §15.2's first item: mitigated, not resolved.** One account can no longer take every
+place, but three or more verified donor accounts posting slowly still can, for up to 120 s at a
+time (PHASE-4 §14). A minimum upload rate or idle-body timeout is not decided. This residual risk
+needs an owner review before any pilot; everything else in §10 and §15.2 is unchanged, and every
+post is still refused.

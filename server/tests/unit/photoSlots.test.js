@@ -25,25 +25,34 @@ const idle = { pending: 0, active: 0, queued: 0, closed: false };
 afterEach(() => vi.useRealTimers());
 
 describe('createPhotoSlots (C1)', () => {
-  it('defaults: 1 processing, 6 posts in progress, 15 s wait', () => {
-    expect(PHOTO_SLOT_LIMITS).toEqual({ maxActive: 1, maxPending: 6, queueTimeoutMs: 15_000 });
+  it('defaults: 1 processing, 6 posts in progress (2 per donor), 15 s wait', () => {
+    expect(PHOTO_SLOT_LIMITS).toEqual({
+      maxActive: 1,
+      maxPending: 6,
+      maxPendingPerUser: 2,
+      queueTimeoutMs: 15_000,
+    });
     expect(createPhotoSlots().stats()).toEqual(idle);
   });
 
-  it.each([[{ maxActive: 0 }], [{ maxActive: 1.5 }], [{ maxPending: 0 }], [{ queueTimeoutMs: 0 }]])(
-    'rejects invalid limits %j',
-    (limits) => {
-      expect(() => createPhotoSlots(limits)).toThrow(TypeError);
-    },
-  );
+  it.each([
+    [{ maxActive: 0 }],
+    [{ maxActive: 1.5 }],
+    [{ maxPending: 0 }],
+    [{ maxPendingPerUser: 0 }],
+    [{ maxPendingPerUser: 1.5 }],
+    [{ queueTimeoutMs: 0 }],
+  ])('rejects invalid limits %j', (limits) => {
+    expect(() => createPhotoSlots(limits)).toThrow(TypeError);
+  });
 
   describe('admission (tryEnter)', () => {
     it('admits maxPending posts, then refuses with too_many_posts', () => {
       const slots = createPhotoSlots({ maxPending: 2 });
-      const leaves = [slots.tryEnter(), slots.tryEnter()];
+      const leaves = [slots.tryEnter('donor-a'), slots.tryEnter('donor-a')];
       let refused;
       try {
-        slots.tryEnter();
+        slots.tryEnter('donor-a');
       } catch (error) {
         refused = error;
       }
@@ -52,17 +61,98 @@ describe('createPhotoSlots (C1)', () => {
       expect(slots.stats().pending).toBe(2);
       leaves[0]();
       expect(slots.stats().pending).toBe(1);
-      expect(() => slots.tryEnter()).not.toThrow();
+      expect(() => slots.tryEnter('donor-a')).not.toThrow();
     });
 
     it('leave is idempotent: calling it twice frees one place only', () => {
       const slots = createPhotoSlots({ maxPending: 2 });
-      const leave = slots.tryEnter();
-      slots.tryEnter();
+      const leave = slots.tryEnter('donor-a');
+      slots.tryEnter('donor-a');
       leave();
       leave();
       expect(slots.stats().pending).toBe(1);
     });
+  });
+
+  describe('per-donor admission (Finding 2)', () => {
+    const reasonOfEnter = (slots, userId) => {
+      try {
+        slots.tryEnter(userId);
+        return 'admitted';
+      } catch (error) {
+        return error instanceof PhotoSlotsBusyError ? error.reason : `other:${error.name}`;
+      }
+    };
+
+    it('admits 2 posts from one donor by default, refuses the third, and still admits others', () => {
+      const slots = createPhotoSlots();
+      expect(reasonOfEnter(slots, 'a')).toBe('admitted');
+      expect(reasonOfEnter(slots, 'a')).toBe('admitted');
+      expect(reasonOfEnter(slots, 'a')).toBe('too_many_posts_for_user');
+      expect(slots.pendingByUser()).toEqual({ a: 2 });
+      expect(slots.stats().pending).toBe(2); // the refused post took nothing
+      expect(reasonOfEnter(slots, 'b')).toBe('admitted');
+      expect(reasonOfEnter(slots, 'c')).toBe('admitted');
+      expect(slots.pendingByUser()).toEqual({ a: 2, b: 1, c: 1 });
+      expect(slots.stats().pending).toBe(4);
+    });
+
+    it('one donor can no longer take every place: three donors are needed to fill six', () => {
+      const slots = createPhotoSlots();
+      for (const donor of ['a', 'a', 'b', 'b', 'c', 'c']) {
+        expect(reasonOfEnter(slots, donor)).toBe('admitted');
+      }
+      expect(slots.stats().pending).toBe(6);
+      expect(reasonOfEnter(slots, 'd')).toBe('too_many_posts'); // the overall limit is unchanged
+    });
+
+    it('checks shutdown, then the overall limit, then the donor limit', () => {
+      const slots = createPhotoSlots({ maxPending: 2, maxPendingPerUser: 2 });
+      slots.tryEnter('a');
+      slots.tryEnter('a');
+      // Both limits are reached for donor a: the overall one is reported.
+      expect(reasonOfEnter(slots, 'a')).toBe('too_many_posts');
+      const relaxed = createPhotoSlots({ maxPending: 3, maxPendingPerUser: 1 });
+      relaxed.tryEnter('a');
+      expect(reasonOfEnter(relaxed, 'a')).toBe('too_many_posts_for_user');
+      relaxed.close();
+      expect(reasonOfEnter(relaxed, 'a')).toBe('shutting_down');
+      expect(reasonOfEnter(relaxed, 'b')).toBe('shutting_down');
+    });
+
+    it('leave frees both counts exactly once and drops a donor with none left', () => {
+      const slots = createPhotoSlots();
+      const first = slots.tryEnter('a');
+      const second = slots.tryEnter('a');
+      const other = slots.tryEnter('b');
+      first();
+      first(); // a second call changes nothing, for the donor or overall
+      expect(slots.pendingByUser()).toEqual({ a: 1, b: 1 });
+      expect(slots.stats().pending).toBe(2);
+      expect(reasonOfEnter(slots, 'a')).toBe('admitted'); // the freed place is the donor's again
+      second();
+      other();
+      expect(slots.pendingByUser()).toEqual({ a: 1 });
+      expect(slots.stats().pending).toBe(1);
+    });
+
+    it('leaves no entry behind once every post has ended', () => {
+      const slots = createPhotoSlots();
+      const leaves = ['a', 'b', 'a', 'c'].map((donor) => slots.tryEnter(donor));
+      leaves.forEach((leave) => leave());
+      expect(slots.pendingByUser()).toEqual({});
+      expect(slots.stats()).toEqual(idle);
+    });
+
+    it.each([[undefined], [''], [42], [null]])(
+      'refuses to admit a post without a donor id (%j), counting nothing',
+      (userId) => {
+        const slots = createPhotoSlots();
+        expect(() => slots.tryEnter(userId)).toThrow(TypeError);
+        expect(slots.stats().pending).toBe(0);
+        expect(slots.pendingByUser()).toEqual({});
+      },
+    );
   });
 
   describe('processing (run)', () => {
@@ -189,7 +279,7 @@ describe('createPhotoSlots (C1)', () => {
       const running = slots.run(first.task);
       const late = vi.fn();
       const waiting = reasonOf(slots.run(late));
-      const leave = slots.tryEnter();
+      const leave = slots.tryEnter('donor-a');
 
       expect(() => slots.assertOpen()).not.toThrow();
       slots.close();
@@ -199,7 +289,7 @@ describe('createPhotoSlots (C1)', () => {
       expect(await reasonOf(slots.run(vi.fn()))).toBe('shutting_down');
       let refused;
       try {
-        slots.tryEnter();
+        slots.tryEnter('donor-a');
       } catch (error) {
         refused = error.reason;
       }

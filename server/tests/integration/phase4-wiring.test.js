@@ -166,6 +166,36 @@ describe('server.js donation wiring (prepared)', () => {
     }
   });
 
+  it('applies the default 2-per-donor limit and logs the refusal through the app logger', async () => {
+    const logger = pino({ level: 'silent' });
+    const warn = vi.spyOn(logger, 'warn');
+    const deps = createDonationDependencies(testConfig());
+    const app = createApp({ config: testConfig(), logger, donations: deps });
+    const { user, token } = await signIn(app);
+    // Two posts of this donor already in progress, as if still uploading.
+    const held = [
+      deps.photoSlots.tryEnter(String(user._id)),
+      deps.photoSlots.tryEnter(String(user._id)),
+    ];
+    try {
+      const res = await request(app)
+        .post('/api/v1/donations')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Idempotency-Key', 'wiring-per-donor-key')
+        .field('data', '{}');
+      expect([res.status, res.body]).toEqual([429, { error: { code: 'RATE_LIMITED' } }]);
+      expect(warn).toHaveBeenCalledWith(
+        { event: 'donation_upload_per_user_limit' },
+        expect.any(String),
+      );
+      expect(deps.photoSlots.stats().pending).toBe(2);
+      expect(await Donation.countDocuments()).toBe(0);
+    } finally {
+      held.forEach((leave) => leave());
+    }
+    expect(deps.photoSlots.pendingByUser()).toEqual({});
+  });
+
   it('exposes no donation route without a token', async () => {
     const app = createApp({
       config: testConfig(),

@@ -1878,3 +1878,42 @@ lint, test, build" and "End-to-end (Playwright)" both succeeded.
 refused until a declaration version and a rule are approved.
 
 **Rollback.** `git revert 192b1d6` and `git revert 33148d2`; no data migration is involved.
+
+## 44. Finding 2 mitigation: per-donor posting limit (2026-12-23)
+
+Owner decisions for PR #2 review finding 2 (one donor could hold all 6 posting places): at most
+**2 posts in progress per donor**, refused with **429 `RATE_LIMITED`**, as a fixed default in
+`PHOTO_SLOT_LIMITS` (no environment variable). The overall limit of 6 and the 120 s upload
+deadline are unchanged. Finding 2 is **mitigated, not resolved**: several accounts can still fill
+the places (PHASE-4 §14). No food-safety, legal or declaration decision is made or implied, and
+posting stays refused.
+
+**What changed.**
+
+| File                                              | Change                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/src/modules/donations/photoSlots.js`      | `maxPendingPerUser` (default 2, validated) and a per-donor `Map`. `tryEnter(userId)` requires the donor's id, then checks shutdown, the overall limit and the donor's limit in that order, in one synchronous step, and counts both only if all pass. `leave()` frees both once and drops a donor with none left. New reason `too_many_posts_for_user`; `pendingByUser()` snapshot for tests. |
+| `server/src/modules/donations/donation.routes.js` | `admitPost(photoSlots, logger)` passes `req.auth.userId`; a missing id makes `tryEnter` throw, so the post fails as a server error and is never admitted uncounted. The per-donor refusal is 429 `RATE_LIMITED`, logged as `donation_upload_per_user_limit` with no user or request details; shutdown and a full server stay 503 `STORAGE_UNAVAILABLE`.                                       |
+
+No database model, index or migration is involved: the counts live in the API process's memory,
+like the overall limit (one API instance, ARCHITECTURE.md). Atomicity comes from the check and
+both updates running in one synchronous step of Node's single thread.
+
+**Tests.** Unit (`photoSlots.test.js`, +11): defaults; invalid `maxPendingPerUser`; a third post
+from one donor refused while others are admitted; three donors needed to fill six; check order
+(shutdown, overall, donor); `leave` frees both counts once and drops empty entries; a missing or
+invalid donor id is refused and counts nothing. Integration (`donations.test.js`, +7): a third
+post gets 429 before its body is read, nothing is stored, one log entry without user details, and
+another donor still posts; five posts from one donor at once admit exactly 2; the overall 503
+still applies when three donors hold two each; the donor's place is freed after success,
+processing failure, multer rejection, abort and upload timeout; a retry with the same
+`Idempotency-Key` is refused at the cap and replayed once free; shutdown gives 503, not 429; a
+post without an authenticated donor fails and is never counted. Wiring (`phase4-wiring.test.js`,
++1): the default limit and the logger reach the route through `createApp`. Existing tests now pass
+a donor id to `tryEnter`. Mutation checks: removing the per-donor check fails 6 of the new tests;
+a `leave` that never frees the donor's count fails 12.
+
+**Verification** (2026-12-23; Windows, Node 26.15.1; local): `npm run check` passed: Prettier,
+ESLint, shared 325, server 1028 (was 1009), client 406, build. CI has not run on this change.
+
+**Rollback.** Revert the commit; no data migration is involved.
