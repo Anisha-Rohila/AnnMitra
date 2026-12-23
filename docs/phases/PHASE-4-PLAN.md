@@ -1841,3 +1841,40 @@ are not fixed by it. Not run: Node 22 and CI on ubuntu, live Cloudinary, real de
 **Open choice (owner).** The 120 s deadline needs a sustained upload of about 1.4 Mbit/s for
 four 5 MB photos, so donors on weak connections may time out. Resizing photos in the browser
 before upload would reduce this; it is not planned.
+
+## 43. PR #2 review fixes and merge (2026-12-23)
+
+The final code review of PR #2 (`phase-4` → `main`) reported three findings. Two were fixed and
+one is open, awaiting an owner decision. No acceptance criterion (PHASE-4 §12) changes, and no
+owner, legal or food-safety decision is made or implied.
+
+| Commit    | Change                                                                                                                                                                                                                                                                                                                                                       |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `33148d2` | **Countdown timing (review finding 1, high).** On My listings the countdown paired each new `serverTime` with the time the card first appeared, so after a reload, or for cached data, it could show more time left than there was. `fetchMyDonations` now returns `receivedAt` with each response, and `DonationList` passes it to every card (PHASE-4 §6). |
+| `33148d2` | **Listing size (review finding 3, medium).** multer's 16 KiB `fieldSize` refused valid large listings with a bare `VALIDATION_ERROR`. The limit is now `DONATION_LIMITS.dataMaxBytes` (40 KiB), computed from the schema's largest valid listing, and an oversized `data` part gets `DATA_TOO_LARGE` on `data` (PHASE-4 §6).                                 |
+| `192b1d6` | **Client test workers.** `client/vite.config.js` sets `maxWorkers: 2` to reduce the memory pressure behind the intermittent client timeouts (release-readiness report §14.1, §15).                                                                                                                                                                           |
+
+**Tests added** (all failed before the fix): `donationsApi.test.js` (each load gets its own
+`receivedAt`), `donationList.test.jsx` (cached data never shows extra time),
+`myDonations.routing.test.jsx` (correct countdown after a reload); `donations-schemas.test.js`
+(largest valid listing fits in ASCII, Devanagari and escaped text; limit is the computed maximum
+rounded up; one character over any maximum is refused); `donations.test.js` (a 20-item Hindi
+listing over 16 KiB is accepted, a `data` part over the limit gets `DATA_TOO_LARGE` and stores
+nothing, a part exactly at the limit is read).
+
+**Open: review finding 2 (medium, security).** One donor can hold all 6 posting places for up to
+120 s (PHASE-4 §14). A per-user cap on posts in progress, a minimum upload rate or a shorter
+deadline was considered and deliberately not implemented; this needs an owner decision **before
+any pilot**. The 120 s deadline and its assumption (§42) are unchanged.
+
+**Verification at `192b1d6`** (2026-12-23; Windows, Node 26.15.1; local): `npm run check`
+passed (Prettier, ESLint, shared 325, server 1009, client 406, build). Before the commit, at the
+same content: real `sharp` 10 and Playwright 7 passed. Standalone client runs with
+`maxWorkers: 2`: 405 of 406 (one 5 s timeout) and 406 of 406. GitHub CI on `192b1d6`: "Format,
+lint, test, build" and "End-to-end (Playwright)" both succeeded.
+
+**Merge.** PR #2 was merged into `main` on 2026-12-23 as `52ec360` (parents `7d33f69` and
+`192b1d6`; its tree is identical to `192b1d6`'s). Merging enables nothing: every post is still
+refused until a declaration version and a rule are approved.
+
+**Rollback.** `git revert 192b1d6` and `git revert 33148d2`; no data migration is involved.

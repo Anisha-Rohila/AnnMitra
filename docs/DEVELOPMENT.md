@@ -45,6 +45,12 @@ git diff --check
 On a machine with little memory, run suites one at a time with one worker, for example
 `cd server && npx vitest run --maxWorkers=1`.
 
+The client suite already runs at most 2 workers (`maxWorkers: 2` in `client/vite.config.js`):
+each worker runs its own jsdom, and one per core exhausted memory on an 8 GiB machine. This
+reduces memory pressure; it does not guarantee that the heaviest full-app tests never pass
+Vitest's 5 s timeout on a busy machine, so treat a single local timeout with care and use CI as
+the reference.
+
 ## Troubleshooting
 
 - **MongoDB start timeout in tests**: usually memory pressure; rerun the suite on its own.

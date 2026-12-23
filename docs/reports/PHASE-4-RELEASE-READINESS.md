@@ -212,3 +212,32 @@ until they are fixed, a single full client run is not reliable evidence either w
 
 Engineering status is unchanged: ready for owner review, **not** for a pilot or production.
 Every post is still refused until a declaration and a rule are approved (§10).
+
+## 15. State after the PR #2 merge (2026-12-23)
+
+PR #2 was merged into `main` as `52ec360`, including two commits after §14: `33148d2` (countdown
+timing and listing-size fixes from the PR review) and `192b1d6` (client test worker limit); see
+PHASE-4-PLAN §43. Both GitHub CI checks passed on `192b1d6`.
+
+| Check at `192b1d6` (local: Windows, Node 26.15.1)       | Result                                                      |
+| ------------------------------------------------------- | ----------------------------------------------------------- |
+| `npm run check` (format, lint, all suites, build)       | pass: shared 325, server 1009, client 406                   |
+| Real `sharp` and Playwright (same content, pre-commit)  | 10 and 7 passed                                             |
+| Client standalone, `maxWorkers: 2` (two runs)           | 405 of 406 (one 5 s timeout), then 406 of 406               |
+| GitHub CI (ubuntu)                                      | "Format, lint, test, build" and "End-to-end" both succeeded |
+
+### 15.1 Client timeouts after the worker limit
+
+The client suite now runs at most 2 workers (`maxWorkers: 2` in `client/vite.config.js`). In
+measured standalone runs on this 8 GiB machine, the default (about 11 workers) peaked near
+1.9 GB of Node memory and had 18 failures; 2 workers peaked near 0.7 GB and had 1 failure over
+two runs. This reduces memory pressure but **does not eliminate** the timeouts: the heaviest
+full-app tests (for example "adds and removes items, up to 20") can still pass Vitest's 5 s
+limit when the machine is busy. §14.1 stays open; test timeouts were not changed.
+
+### 15.2 Open before any pilot
+
+- **One donor can hold all 6 posting places for up to 120 s** (PHASE-4 §14; PR review finding 2).
+  Not fixed; needs an owner decision before any pilot.
+- Everything in §10 and the pilot checklist is unchanged: no declaration or rule is approved, so
+  every post is still refused, and nothing here is ready for a pilot or production.

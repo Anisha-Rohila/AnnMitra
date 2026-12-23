@@ -151,7 +151,13 @@ Conventions as in PHASE-1 §5 and PHASE-3 §2. "Donor writer" = `authenticate` +
 | `POST /admin/food-safety-rules/:id/deactivate` | admin                        | none                                            | `200 { rule }`                                                                                              | 404; 409 `RULE_STATE_CONFLICT`                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 `serverTime` is included in donation responses so the client can correct its countdown for clock
-skew (the HTTP `Date` header is not exposed to cross-origin scripts).
+skew (the HTTP `Date` header is not exposed to cross-origin scripts). The client records
+`receivedAt`, the device time when that response arrived, with the response itself
+(`fetchMyDonations`), so the query cache keeps the two together; the countdown's offset is
+`serverTime − receivedAt` of the same response. Every reload therefore uses its own pair, and
+cached data shown again later is not re-timed from when it is shown, which would show more time
+left than there is. Network delay only makes `receivedAt` later, so it can only make the
+countdown show slightly less time left, never more.
 
 Posting order: authenticate → role `donor` → verified email → upload limiter → `Idempotency-Key`
 header → admission → upload deadline → multer (memory; `files` 4, `fileSize` 5 MiB, `fields` 1,
@@ -173,6 +179,15 @@ counted, and it stops as soon as the body has arrived. Otherwise the post is ans
 `UPLOAD_TIMEOUT` with `Connection: close` and its connection is closed; nothing is processed or
 stored, and the timeout is logged as `donation_upload_timeout`. The server-wide `requestTimeout` is
 unchanged.
+
+Listing size: the `data` part may be at most 40 KiB of UTF-8 (`DONATION_LIMITS.dataMaxBytes`,
+shared by client and server and used as multer's `fieldSize`). This is the largest listing that
+passes `createDonationSchema` (38,108 bytes with every field at its maximum), rounded up; a
+shared test recomputes it, so a schema change that outgrows the limit fails. A larger `data`
+part, which only a hand-built request can produce, is refused with 400 `VALIDATION_ERROR` and
+details `[{ path: 'data', code: 'DATA_TOO_LARGE' }]` before anything is processed or stored. The
+client has a message for `DATA_TOO_LARGE` (and `UPLOAD_TIMEOUT`), but neither is shown yet:
+Post food has no submit path.
 
 ## 7. Sweeper (`server/src/jobs/sweeper.js`)
 
@@ -331,6 +346,14 @@ end-to-end 7) plus the new tests.
   takes effect when Post food's submit is connected (not approved yet).
 - Software cannot verify that an activation's approval reference is genuine; this relies on
   admin governance (ADR-0015 D16).
+- **One donor can hold every posting place (open; owner decision required before any pilot).**
+  Admission (§6) allows 6 posts per API process, counted across all donors, and an admitted post
+  keeps its place until its body arrives or the 120 s upload deadline passes. One signed-in donor
+  sending 6 posts slowly can therefore make every other donor's post fail with 503
+  `STORAGE_UNAVAILABLE` for up to 120 s at a time, within the per-user upload limit. No per-user
+  cap on posts in progress, minimum upload rate or shorter deadline has been decided. The 120 s
+  deadline itself stays as documented: it assumes a sustained upload of about 1.4 Mbit/s for
+  four 5 MB photos (PHASE-4-PLAN §42).
 
 ## 15. Implementation readiness (2026-12-21)
 
