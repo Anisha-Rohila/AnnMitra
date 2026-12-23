@@ -1,5 +1,9 @@
 # Phase 4 release-readiness report (2026-12-22)
 
+**Update (2026-12-23):** at the time of this update, HEAD was `1c70ed8` on `phase-4`, two
+commits ahead of `origin/phase-4` and not pushed. Sections 1–13 below record the 2026-12-22
+state and are kept unchanged; see §14 for the verification recorded on 2026-12-23.
+
 Branch `phase-4`, HEAD `a91d862`, all work uncommitted. Local verification only: **no remote CI
 run, no real Cloudinary account, no real MongoDB deployment, no real phone photos.**
 
@@ -180,3 +184,31 @@ rule without a binding citation"); page size 20 (`MY_DONATIONS_PAGE_SIZE`).
 request the code builds, never against a real account), production MongoDB, SMTP delivery, real
 phone photos, CI on ubuntu, behaviour after a lost database connection, screen readers, tablet
 layout, performance under load.
+
+## 14. Verification at `1c70ed8` (2026-12-23)
+
+Adds the donation upload hardening (PHASE-4-PLAN §42). Local only: **Windows, Node 26.15.1;
+Node 22 and CI on ubuntu were not run.** No real Cloudinary account, MongoDB deployment or phone
+photos.
+
+| Check (PHASE-4 §13)                                    | Result                                                                    |
+| ------------------------------------------------------ | ------------------------------------------------------------------------- |
+| `npm run check` (format, lint, all suites, build)      | pass; client 402 passed within it                                         |
+| Shared / server                                        | 320 / 1006 passed                                                         |
+| Real `sharp` (2 files)                                 | 10 passed                                                                 |
+| Client (`npm run test --workspace client`, standalone) | **failed: 3 of 402**, all `Test timed out in 5000ms`, in the set in §14.1 |
+| Production build                                       | pass                                                                      |
+| Playwright (`CI=1`, Chrome)                            | 7 passed                                                                  |
+| `npm audit` / `npm audit --omit=dev`                   | 0 / 0 vulnerabilities                                                     |
+| `git diff --check`; focused or skipped tests           | clean; none found                                                         |
+
+### 14.1 Intermittent client timeouts
+
+In full client runs, tests in `phase3.test.jsx`, `auth.test.jsx`, `donationForm.test.jsx` and
+`rulesPage.routing.test.jsx` sometimes exceed vitest's 5 s timeout or do not find an expected
+heading; each file passes when run alone. The same failures occur on `9ebce57`, before the
+upload hardening, so they are not caused by it. They are unresolved and tracked separately;
+until they are fixed, a single full client run is not reliable evidence either way.
+
+Engineering status is unchanged: ready for owner review, **not** for a pilot or production.
+Every post is still refused until a declaration and a rule are approved (§10).

@@ -1,13 +1,16 @@
 # Phase 4: Food safety rules, donations, photos, declaration, voice input, timer, auto-expiry
 
-Status: **Proposed (2026-12-21), revision 4. Not approved. No application code exists for this
-phase.** Scope: ARCHITECTURE §13 row 4, REQUIREMENTS §5, ARCHITECTURE §6–§8. Decisions and the
-FSSAI research: [ADR-0015](../decisions/0015-phase-4-food-safety-and-donations.md) (proposed,
-revision 4), which is authoritative where the two differ. Every item in ADR-0015 §8 is **owner
-approval pending**; its recommendations (reject P1, withdraw C1, hold C2–C4 inactive and unseeded,
-no declaration until legal review, start-of-date Use-by cut-off, D16, D17, all pilot blockers)
-are proposals only. Approving this document is documentation approval, not legal approval or
-launch authorisation. Build order and file-level plan: [PHASE-4-PLAN.md](PHASE-4-PLAN.md).
+Status: **Proposed (2026-12-21), revision 4; documentation approval pending. Engineering
+implementation exists on branch `phase-4` (see PHASE-4-PLAN §40–§42 and the release-readiness
+report); it is not authorised for pilot or production use.** Scope: ARCHITECTURE §13 row 4,
+REQUIREMENTS §5, ARCHITECTURE §6–§8. Decisions and the FSSAI research:
+[ADR-0015](../decisions/0015-phase-4-food-safety-and-donations.md) (proposed, revision 4), which
+is authoritative where the two differ. All items in ADR-0015 §8, except item 6, remain **owner
+approval pending**; its recommendations (reject P1, withdraw C1, hold C2–C4 inactive and
+unseeded, no declaration until legal review, D16, D17, all pilot blockers) are proposals only.
+Approving this document is documentation approval, not legal approval or launch authorisation.
+After revision 4, the owner approved the Use-by cut-off `start_of_day` (2026-12-22, ADR-0015 §8
+item 6). Build order and file-level plan: [PHASE-4-PLAN.md](PHASE-4-PLAN.md).
 
 ---
 

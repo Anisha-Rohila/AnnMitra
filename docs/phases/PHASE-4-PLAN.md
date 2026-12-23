@@ -1794,3 +1794,50 @@ CI (ubuntu, Node 22) has not run this branch.
 - [ ] Real-device photo testing (Android and iPhone, JPEG; HEIC is refused by design).
 - [ ] CI run on ubuntu / Node 22 for this branch.
 - [ ] Deployment and rollback plan (rollback of patches 6 → 7 → 3 is `git apply -R`; no migrations).
+
+## 42. Donation upload hardening (committed 2026-12-23)
+
+Committed as `1c70ed8` ("Harden donation photo upload handling"), parent `9ebce57`, on
+`phase-4`; not pushed. This is engineering hardening of `POST /donations` only: no acceptance
+criterion (PHASE-4 §12) changes, and no owner, legal or food-safety decision is made or implied.
+
+**Why.** One API process can hold up to 4 × 5 MiB of uploaded photos per post in memory, and
+`sharp` decodes in Node's thread pool. Nothing limited how many posts were in progress at once
+across all donors, and a stalled upload could hold its memory until the server's 300 s
+`requestTimeout`.
+
+**What was added** (`photoSlots.js`, `donation.routes.js`, `donation.service.js`,
+`donationDependencies.js`, `app.js`, `server.js`):
+
+| Mechanism                          | Behaviour                                                                                                                                                                                                                                                                                                                        |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Admission (`admitPost`)            | At most 6 posts per process in progress, from admission until the response is over and the post's work has ended. A further post, one arriving during shutdown, or one whose client has already disconnected gets 503 `STORAGE_UNAVAILABLE` before multer reads its body. Each place is freed exactly once.                      |
+| Processing slot (`photoSlots.run`) | Photos are decoded one post at a time across all donors. A post that waits more than 15 s, or is still waiting at shutdown, gets 503 `STORAGE_UNAVAILABLE` and nothing is stored.                                                                                                                                                |
+| Shutdown                           | `server.js` closes the limits on SIGTERM/SIGINT before `closeGracefully`; a post already processing or storing stops at its next photo, removes what it stored, and gets 503.                                                                                                                                                    |
+| Upload deadline (`uploadDeadline`) | The body must arrive within 120 s of admission (`UPLOAD_DEADLINE_MS`). Otherwise the post gets 400 `UPLOAD_TIMEOUT` with `Connection: close`, its body is unpiped from multer and its connection closed, and the timeout is logged as `donation_upload_timeout`. Only this route; the server-wide `requestTimeout` is unchanged. |
+| Client message                     | `copy.js` maps `UPLOAD_TIMEOUT` to "Your photos took too long to upload. Please check your internet connection and try again." Not visible yet: Post food has no submit path.                                                                                                                                                    |
+
+PHASE-4 §6 (posting order, admission and upload deadline) documents the route behaviour.
+
+**Tests added.** Unit: `tests/unit/photoSlots.test.js`. Integration, in the process-wide photo
+limits block of `donations.test.js`: refusal before the body is read; one release of the place
+after success, processing failure, multer rejection, client abort, disconnect before admission,
+queue timeout and shutdown; the upload deadline, including a late body, a slow but complete
+upload and an unrelated request; and a retry with the same `Idempotency-Key` after a timeout
+(201, one donation, one stored photo, one audit entry). Wiring: `phase4-wiring.test.js` checks
+that `createApp` passes its logger to the donation router and that a real timeout logs exactly
+one warning.
+
+**Verification at `1c70ed8`** (2026-12-23; Windows, Node 26.15.1; local only): `npm run check`
+passed; shared 320, server 1006, real `sharp` 10 and Playwright 7 passed; the production build
+passed; `npm audit` and `npm audit --omit=dev` reported 0 vulnerabilities; `git diff --check`
+was clean and no focused or skipped tests were found. The client suite passed 402 of 402 within
+`npm run check` but failed 3 of 402 in the standalone run, all 5 s timeouts in the intermittent
+set described in the release-readiness report §14.1; they also occur without this change and
+are not fixed by it. Not run: Node 22 and CI on ubuntu, live Cloudinary, real devices.
+
+**Rollback.** `git revert 1c70ed8`; no data migration is involved.
+
+**Open choice (owner).** The 120 s deadline needs a sustained upload of about 1.4 Mbit/s for
+four 5 MB photos, so donors on weak connections may time out. Resizing photos in the browser
+before upload would reduce this; it is not planned.
