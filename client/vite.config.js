@@ -66,5 +66,8 @@ export default defineConfig({
     setupFiles: ['src/test/setup.js'],
     css: false,
     restoreMocks: true,
+    // Each worker runs its own jsdom; the default (one per core) can exhaust memory on an
+    // 8 GiB machine and make full-app tests time out (PHASE-4 release report §14.1).
+    maxWorkers: 2,
   },
 });
