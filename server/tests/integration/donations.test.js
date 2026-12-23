@@ -26,6 +26,7 @@ import {
   uploadDeadline,
 } from '../../src/modules/donations/donation.routes.js';
 import { createPhotoSlots } from '../../src/modules/donations/photoSlots.js';
+import { createRateLimiters } from '../../src/middlewares/rateLimits.js';
 import { createExpireOne } from '../../src/modules/donations/expireOne.js';
 import { createExpiryRunner } from '../../src/modules/donations/expiryRunner.js';
 import { findOrphanPhotos } from '../../src/modules/donations/orphanPhotos.js';
@@ -1660,7 +1661,8 @@ describe('process-wide photo limits (C1)', () => {
 
   /**
    * A POST over a raw connection: `send` is written at once; with `declaredLength` larger than
-   * `send`, the rest of the body never arrives (an upload still in progress).
+   * `send`, the rest of the body never arrives (an upload still in progress). `headers` resolves
+   * to the response headers; `response` keeps its `{ status, body }` shape.
    */
   function rawPost(
     token,
@@ -1679,8 +1681,11 @@ describe('process-wide photo limits (C1)', () => {
         'Content-Length': declaredLength,
       },
     });
+    let gotHeaders;
+    const headers = new Promise((resolve) => (gotHeaders = resolve));
     const response = new Promise((resolve) => {
       req.on('response', (res) => {
+        gotHeaders(res.headers);
         let text = '';
         res.on('data', (chunk) => (text += chunk));
         res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(text || '{}') }));
@@ -1689,7 +1694,7 @@ describe('process-wide photo limits (C1)', () => {
     });
     req.write(send);
     if (declaredLength === send.length) req.end();
-    return { req, response };
+    return { req, response, headers };
   }
   const within = (promise, ms = 3_000) =>
     Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve('timed out'), ms))]);
@@ -2098,6 +2103,8 @@ describe('process-wide photo limits (C1)', () => {
       const refused = await within(third.response);
       third.req.destroy();
       expect(refused).toEqual(RATE_LIMITED);
+      // The longest a donor's place is held (the upload deadline), not a promised wait.
+      expect((await third.headers)['retry-after']).toBe('120');
       expect(photoSlots.stats().pending).toBe(2); // the refused post took no place
       expect(processing.max).toBe(0);
       await expectNothingStored();
@@ -2125,6 +2132,10 @@ describe('process-wide photo limits (C1)', () => {
       const burst = Array.from({ length: 5 }, (_, i) => stalled(a.token, `uh-burst-${i}`));
       const results = await Promise.all(burst.map(({ response }) => within(response, 1_500)));
       expect(results.filter((r) => r.status === 429)).toEqual(Array(3).fill(RATE_LIMITED));
+      const refusedHeaders = await Promise.all(
+        burst.filter((_, i) => results[i].status === 429).map(({ headers }) => headers),
+      );
+      expect(refusedHeaders.map((h) => h['retry-after'])).toEqual(['120', '120', '120']);
       expect(results.filter((r) => r === 'timed out')).toHaveLength(2); // still uploading
       expect(photoSlots.pendingByUser()).toEqual({ [String(a.user._id)]: 2 });
       expect(photoSlots.stats().pending).toBe(2);
@@ -2145,6 +2156,7 @@ describe('process-wide photo limits (C1)', () => {
       const res = await within(fourth.response);
       fourth.req.destroy();
       expect(res).toEqual(BUSY);
+      expect((await fourth.headers)['retry-after']).toBeUndefined();
       expect(photoSlots.pendingByUser()).toEqual({ x: 2, y: 2, z: 2 });
       await expectNothingStored();
 
@@ -2223,10 +2235,34 @@ describe('process-wide photo limits (C1)', () => {
       const held = [photoSlots.tryEnter(aId), photoSlots.tryEnter(aId)];
       photoSlots.close();
 
-      const res = await within(stalled(a.token, 'uh-key-shutdown').response);
+      const atShutdown = stalled(a.token, 'uh-key-shutdown');
+      const res = await within(atShutdown.response);
       expect(res).toEqual(BUSY);
+      expect((await atShutdown.headers)['retry-after']).toBeUndefined();
       held.forEach((leave) => leave());
       expect(photoSlots.pendingByUser()).toEqual({});
+    });
+
+    it('leaves the upload rate limiter as it was: its own 429 and headers, not the donor limit', async () => {
+      const photoSlots = createPhotoSlots();
+      const limiters = createRateLimiters({
+        windowMinutes: 15,
+        loginPerAccount: 10,
+        authPerIp: 100,
+        emailActionsPerAccount: 10,
+        changePasswordPerUser: 10,
+        apiPerIp: 1000,
+        uploadsPerUser: 1,
+      });
+      const { app } = build({ photoSlots, uploadLimiter: limiters.uploads });
+      const a = await signIn(app);
+      expect((await post(app, a.token, { key: 'uh-key-limit-1' })).status).toBe(201);
+      const limited = await post(app, a.token, { key: 'uh-key-limit-2' });
+      expect([limited.status, limited.body]).toEqual([429, { error: { code: 'RATE_LIMITED' } }]);
+      // express-rate-limit's draft-7 headers: Retry-After is the window, never the donor's 120 s.
+      expect(limited.headers.ratelimit).toMatch(/limit=1, remaining=0/);
+      expect(Number(limited.headers['retry-after'])).toBeGreaterThan(120);
+      expect(photoSlots.pendingByUser()).toEqual({}); // refused before admission
     });
 
     it('a post that reaches admission without an authenticated donor fails and is never counted', async () => {

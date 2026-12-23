@@ -136,6 +136,9 @@ export function admitPost(photoSlots, logger = { warn() {} }) {
           { event: 'donation_upload_per_user_limit' },
           'Donation photo post refused: the donor already has posts in progress',
         );
+        // At most this long, the upload deadline, before one of the donor's places is freed;
+        // usually sooner (PHASE-4 §6).
+        res.set('Retry-After', String(UPLOAD_DEADLINE_MS / 1000));
         next(new AppError(429, AUTH_ERROR_CODES.RATE_LIMITED));
         return;
       }

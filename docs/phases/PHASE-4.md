@@ -174,10 +174,20 @@ refused with 503 `STORAGE_UNAVAILABLE` before its body is read; a donor's third 
 are in progress is refused with 429 `RATE_LIMITED`, also before its body is read, and logged as
 `donation_upload_per_user_limit` with no user details. Shutdown is checked first, then the
 overall limit, then the donor's; a refused post takes no place, and both counts are freed
-together, once. A retry with the same `Idempotency-Key` is admitted like any post, so at the cap
-it is refused too and is replayed once a place is free. Photos are decoded one post at a time; a post
-that waits more than 15 s for its turn, or is still waiting at shutdown, is also refused with 503
-`STORAGE_UNAVAILABLE`, and nothing is stored.
+together, once. Photos are decoded one post at a time; a post that waits more than 15 s for its
+turn, or is still waiting at shutdown, is also refused with 503 `STORAGE_UNAVAILABLE`, and
+nothing is stored.
+
+Retries at the donor limit: a retry with the same `Idempotency-Key` is admitted like any post, so
+while the donor has two other posts in progress it is refused with 429 `RATE_LIMITED`. The server
+can replay a completed listing only after reading the body and comparing the fingerprint of its
+data and photo bytes with the stored one; once a place is free, the same retry is replayed (or
+refused with 409 `IDEMPOTENCY_KEY_REUSED` if it differs). The per-donor 429 carries
+`Retry-After: 120`: the longest a place can stay held (the upload deadline), not a guaranteed
+wait, since a place is usually freed sooner. Replaying before admission is deliberately not done:
+without the body it would mean replaying on the key alone, weakening the fingerprint check, and
+reading the body first would let a donor's retries get past the per-donor limit. The global and
+shutdown 503 refusals carry no `Retry-After`.
 
 Upload deadline: the whole request body must arrive within 120 s (`UPLOAD_DEADLINE_MS`). The clock
 starts after admission, just before multer, so the earlier steps and photo processing are not
