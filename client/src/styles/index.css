@@ -27,6 +27,39 @@
 
   --radius-card: 1.25rem;
   --shadow-card: 0 1px 2px rgb(42 29 20 / 6%), 0 8px 24px rgb(42 29 20 / 8%);
+  --shadow-chip: 0 2px 10px rgb(194 84 28 / 12%);
+  /* Decorative motion (ADR-0010): used only behind `motion-safe:`, so reduced motion stops it. */
+  --animate-float: float 5s ease-in-out infinite;
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+  }
+  @keyframes route {
+    to {
+      stroke-dashoffset: -14;
+    }
+  }
+  @keyframes pulse-dot {
+    0%,
+    100% {
+      transform: scale(1);
+    }
+    50% {
+      transform: scale(1.18);
+    }
+  }
+  @keyframes float {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-6px);
+    }
+  }
 }
 
 /* Per-locale stacks: Inter and Baloo 2 have no Gurmukhi; Inter has no Devanagari. */

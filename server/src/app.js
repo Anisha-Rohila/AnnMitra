@@ -24,6 +24,13 @@ import { createUsersRouter } from './modules/users/users.routes.js';
 import { createAdminService } from './modules/admin/admin.service.js';
 import { createAdminRouter } from './modules/admin/admin.routes.js';
 import { createConfigRouter } from './modules/systemConfig/config.routes.js';
+import { recordAudit } from './modules/audit/audit.service.js';
+import { createFoodSafetyRuleService } from './modules/foodSafety/foodSafety.service.js';
+import { createFoodSafetyRouters } from './modules/foodSafety/foodSafety.routes.js';
+import { createDonationService } from './modules/donations/donation.service.js';
+import { createDonationRouter } from './modules/donations/donation.routes.js';
+import { createPhotoSlots } from './modules/donations/photoSlots.js';
+import { getSetting } from './modules/systemConfig/systemConfig.service.js';
 
 /** JSON body limit for `/api/v1` (PHASE-1 §5). */
 export const JSON_BODY_LIMIT = '10kb';
@@ -56,6 +63,8 @@ const DEFAULT_APP_CONFIG = parseEnv({
  *   emailSender?: ReturnType<typeof createBackgroundSender>,
  *   emailCooldown?: ReturnType<typeof createEmailCooldown>,
  *   storage?: ReturnType<typeof createMemoryStorage>,
+ *   donations?: { photoStore: { put: Function, get: Function, remove: Function },
+ *     processPhoto: Function, useByCutoff: string },
  *   mountApiV1?: (router: import('express').Router,
  *     helpers: { authenticate: import('express').RequestHandler }) => void,
  * }} [deps] injectable for tests; `mountApiV1` adds test-only fixture routes under `/api/v1`
@@ -67,6 +76,7 @@ export function createApp({
   emailSender,
   emailCooldown,
   storage,
+  donations: donationDeps,
   mountApiV1,
 } = {}) {
   if (config.isProduction && emailSender === undefined) {
@@ -91,10 +101,37 @@ export function createApp({
     authenticate,
     limiters,
     config,
+    logger,
     verification,
     organizations: createOrganizationService(),
     admin: createAdminService({ verification, emailSender: sender, config }),
+    // Phase 4 (ADR-0015 D16): rules are created inactive; activation needs a binding citation
+    // and an approval reference. No rule is seeded.
+    foodSafetyRules: createFoodSafetyRuleService({ audit: recordAudit }),
   };
+  // Donations are mounted only with a photo pipeline (sharp, private `donation-photos` storage)
+  // and an owner-approved Use-by cut-off (ADR-0015 Q12). Without them the routes do not exist.
+  if (donationDeps) {
+    // Only these four are taken from the caller: everything else (declaration versions, the
+    // clock, the audit writer) is fixed here, so no deployment can inject them. The service and
+    // the route share one set of photo limits (C1).
+    const { photoStore, processPhoto, useByCutoff, photoSlots = createPhotoSlots() } = donationDeps;
+    auth.photoSlots = photoSlots;
+    auth.donations = createDonationService({
+      photoStore,
+      processPhoto,
+      useByCutoff,
+      photoSlots,
+      audit: recordAudit,
+      activeRules: () => auth.foodSafetyRules.activeRules(),
+      getPilot: async () => ({
+        center: await getSetting('pilot.center'),
+        serviceRadiusKm: await getSetting('pilot.serviceRadiusKm'),
+      }),
+      nodeEnv: config.isProduction ? 'production' : 'test',
+      logger,
+    });
+  }
 
   const app = express();
   // Server-side only (never sent to clients): lets tests confirm the stores hold hashed keys.
@@ -152,7 +189,9 @@ function createApiV1Router(auth, mountApiV1) {
       // The refresh cookie must be sent with cross-origin requests from the client.
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-      allowedHeaders: ['Content-Type', 'Authorization'],
+      // `Idempotency-Key`: sent by the client on POST /donations (patch 3); without it a
+      // cross-origin (same-site) client's preflight is refused and posting fails.
+      allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
       // Readable by a same-site client on another origin (PHASE-2-PLAN P2-S1).
       exposedHeaders: ['Retry-After', 'Content-Disposition'],
       maxAge: 600,
@@ -167,6 +206,25 @@ function createApiV1Router(auth, mountApiV1) {
   router.use('/config', createConfigRouter());
   router.use('/users', createUsersRouter(auth));
   router.use('/organizations', createOrganizationRouter(auth));
+  const foodSafety = createFoodSafetyRouters({
+    authenticate: auth.authenticate,
+    rules: auth.foodSafetyRules,
+  });
+  router.use('/food-safety-rules', foodSafety.donorRouter);
+  if (auth.donations) {
+    router.use(
+      '/donations',
+      createDonationRouter({
+        authenticate: auth.authenticate,
+        donations: auth.donations,
+        uploadLimiter: auth.limiters.uploads,
+        photoSlots: auth.photoSlots,
+        logger: auth.logger,
+      }),
+    );
+  }
+  // Before /admin, whose router authenticates every request it sees.
+  router.use('/admin/food-safety-rules', foodSafety.adminRouter);
   router.use('/admin', createAdminRouter(auth));
   mountApiV1?.(router, { authenticate: auth.authenticate });
 

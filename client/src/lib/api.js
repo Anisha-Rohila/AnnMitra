@@ -110,14 +110,19 @@ export function refreshSession() {
  * Call the API.
  * @param {string} path below `/api/v1`, e.g. `/users/me`
  * @param {{ method?: string, body?: unknown, form?: FormData, auth?: boolean,
- *   as?: 'json' | 'blob' }} [options]
+ *   as?: 'json' | 'blob', headers?: Record<string, string> }} [options]
+ *   `headers`: extra request headers (e.g. `Idempotency-Key`). They are sent unchanged on the
+ *   retry after a token refresh, and cannot replace `Authorization` or `Content-Type`.
  */
 export async function apiRequest(
   path,
-  { method = 'GET', body, form, auth = true, as = 'json' } = {},
+  { method = 'GET', body, form, auth = true, as = 'json', headers: extraHeaders } = {},
 ) {
   const build = () => {
     const headers = {};
+    for (const [name, value] of Object.entries(extraHeaders ?? {})) {
+      if (!/^(authorization|content-type)$/i.test(name)) headers[name] = value;
+    }
     const token = auth ? getAccessToken() : null;
     if (token) headers.Authorization = `Bearer ${token}`;
     const init = { method, headers };

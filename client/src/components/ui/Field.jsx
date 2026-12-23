@@ -1,7 +1,7 @@
 import { forwardRef, useId } from 'react';
 
 const inputClass = (invalid) =>
-  `mt-1 block w-full min-h-11 rounded-xl border bg-white px-3.5 py-2.5 text-ink placeholder:text-ink-muted/70 focus:border-primary-700 ${
+  `mt-1 block w-full min-h-11 rounded-xl border bg-white px-3.5 py-2.5 text-ink placeholder:text-ink-muted/70 transition-[border-color,box-shadow] duration-150 focus:border-primary-700 focus:shadow-[0_0_0_4px_rgb(194_84_28/12%)] ${
     invalid ? 'border-danger' : 'border-line'
   }`;
 
@@ -33,22 +33,44 @@ function FieldShell({ id, label, hint, error, optional, optionalText, children, 
 const describedBy = (id, hint, error) =>
   [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(' ') || undefined;
 
+/** `trailing`: an optional control drawn inside the right edge (e.g. a show-password button). */
 export const TextField = forwardRef(function TextField(
-  { label, hint, error, optional, optionalText = 'optional', className, type = 'text', ...rest },
+  {
+    label,
+    hint,
+    error,
+    optional,
+    optionalText = 'optional',
+    className,
+    type = 'text',
+    trailing,
+    ...rest
+  },
   ref,
 ) {
   const id = useId();
+  const input = (
+    <input
+      ref={ref}
+      id={id}
+      type={type}
+      aria-invalid={error ? true : undefined}
+      aria-describedby={describedBy(id, hint, error)}
+      className={`${inputClass(error)}${trailing ? ' pr-12' : ''}`}
+      {...rest}
+    />
+  );
   return (
     <FieldShell {...{ id, label, hint, error, optional, optionalText, className }}>
-      <input
-        ref={ref}
-        id={id}
-        type={type}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={describedBy(id, hint, error)}
-        className={inputClass(error)}
-        {...rest}
-      />
+      {trailing ? (
+        <div className="relative">
+          {input}
+          {/* `mt-1` matches the input's top margin so the control centres on the box. */}
+          <div className="absolute inset-y-0 right-1 mt-1 flex items-center">{trailing}</div>
+        </div>
+      ) : (
+        input
+      )}
     </FieldShell>
   );
 });

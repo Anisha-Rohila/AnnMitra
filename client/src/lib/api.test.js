@@ -14,6 +14,45 @@ beforeEach(() => {
 });
 
 describe('apiRequest', () => {
+  it('sends extra headers, keeps them on the refresh retry, and never lets them replace auth', async () => {
+    let first = true;
+    const { calls } = mockApi({
+      'POST /donations': () => {
+        if (first) {
+          first = false;
+          return { status: 401, body: { error: { code: 'AUTH_REQUIRED' } } };
+        }
+        return { status: 201, body: { ok: true } };
+      },
+      'POST /auth/refresh': refreshed('fresh'),
+    });
+    setSession({ accessToken: 'stale', user: userFixture() });
+    await apiRequest('/donations', {
+      method: 'POST',
+      body: { a: 1 },
+      headers: {
+        'Idempotency-Key': 'key-12345678',
+        Authorization: 'Bearer evil',
+        'content-type': 'text/plain',
+      },
+    });
+    const posts = calls.filter((c) => c.path === '/donations');
+    expect(posts).toHaveLength(2);
+    expect(posts.map((c) => c.headers['Idempotency-Key'])).toEqual([
+      'key-12345678',
+      'key-12345678',
+    ]);
+    expect(posts.map((c) => c.headers.Authorization)).toEqual(['Bearer stale', 'Bearer fresh']);
+    expect(posts.every((c) => c.headers['Content-Type'] === 'application/json')).toBe(true);
+    expect(posts.every((c) => !('content-type' in c.headers))).toBe(true);
+  });
+
+  it('sends no extra headers when none are given (unchanged behaviour)', async () => {
+    const { calls } = mockApi({ 'GET /users/me': { body: { profile: {} } } });
+    setSession({ accessToken: 'abc', user: userFixture() });
+    await apiRequest('/users/me');
+    expect(Object.keys(calls[0].headers)).toEqual(['Authorization']);
+  });
   it('sends the in-memory token and the cookie (credentials: include)', async () => {
     const { calls } = mockApi({ 'GET /users/me': { body: { profile: {} } } });
     setSession({ accessToken: 'abc', user: userFixture() });

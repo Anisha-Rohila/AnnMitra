@@ -1,0 +1,140 @@
+diff --git a/server/src/config/storage.js b/server/src/config/storage.js
+index eaff6b1..cd51ca4 100644
+--- a/server/src/config/storage.js
++++ b/server/src/config/storage.js
+@@ -104,6 +104,27 @@ export function cloudinarySignature(params, apiSecret) {
+ /** Folder for AnnMitra documents in the Cloudinary account. */
+ export const CLOUDINARY_FOLDER = 'annmitra/documents';
+ 
++/**
++ * Storage namespaces (PHASE-4-PLAN §15.1): each has its own Cloudinary folder and development
++ * sub-folder, so donation photos never share a folder with verification documents. `documents`
++ * is the Phase 3 default and keeps its existing paths.
++ */
++export const STORAGE_NAMESPACES = Object.freeze({
++  documents: { cloudinaryFolder: CLOUDINARY_FOLDER, diskSubdir: '' },
++  'donation-photos': {
++    cloudinaryFolder: 'annmitra/donation-photos',
++    diskSubdir: 'donation-photos',
++  },
++});
++
++/** @param {string} namespace */
++function namespaceSettings(namespace) {
++  if (!Object.hasOwn(STORAGE_NAMESPACES, namespace)) {
++    throw new Error(`Unknown storage namespace: ${namespace}`);
++  }
++  return STORAGE_NAMESPACES[namespace];
++}
++
+ /** How long a signed download request stays valid (seconds). */
+ const DOWNLOAD_TTL_SECONDS = 60;
+ 
+@@ -114,14 +135,14 @@ const CLOUDINARY_TIMEOUT_MS = 30_000;
+  * Cloudinary storage over its REST API (no SDK, ADR-0014). Files are uploaded as `raw`
+  * resources with the `authenticated` delivery type, so no public URL serves them.
+  * @param {{ cloudName: string, apiKey: string, apiSecret: string }} settings
+- * @param {{ fetch?: typeof fetch, now?: () => number }} [deps]
++ * @param {{ fetch?: typeof fetch, now?: () => number, folder?: string }} [deps]
+  */
+ export function createCloudinaryStorage(
+   { cloudName, apiKey, apiSecret },
+-  { fetch: fetchImpl = fetch, now = () => Date.now() } = {},
++  { fetch: fetchImpl = fetch, now = () => Date.now(), folder = CLOUDINARY_FOLDER } = {},
+ ) {
+   const api = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/raw`;
+-  const publicId = (key) => `${CLOUDINARY_FOLDER}/${key}`;
++  const publicId = (key) => `${folder}/${key}`;
+   const timestamp = () => Math.floor(now() / 1000);
+   const timeout = () => AbortSignal.timeout(CLOUDINARY_TIMEOUT_MS);
+   const signed = (params) => ({
+@@ -198,9 +219,14 @@ export function createCloudinaryStorage(
+  * The storage for a validated config: Cloudinary when configured (always in production,
+  * where `parseEnv` requires it), otherwise disk in development and memory in tests.
+  * @param {import('./env.js').AppConfig} config
++ * @param {{ namespace?: keyof typeof STORAGE_NAMESPACES }} [options] `documents` by default
+  */
+-export function createStorage(config) {
+-  if (config.cloudinary) return createCloudinaryStorage(config.cloudinary);
++export function createStorage(config, { namespace = 'documents' } = {}) {
++  const { cloudinaryFolder, diskSubdir } = namespaceSettings(namespace);
++  if (config.cloudinary) {
++    return createCloudinaryStorage(config.cloudinary, { folder: cloudinaryFolder });
++  }
+   if (config.isProduction) throw new Error('createStorage: Cloudinary is required in production');
+-  return config.nodeEnv === 'test' ? createMemoryStorage() : createDiskStorage();
++  if (config.nodeEnv === 'test') return createMemoryStorage();
++  return createDiskStorage(diskSubdir ? join(DEFAULT_DEV_UPLOAD_DIR, diskSubdir) : undefined);
+ }
+diff --git a/server/tests/unit/storage.test.js b/server/tests/unit/storage.test.js
+index 50067fa..b4b5226 100644
+--- a/server/tests/unit/storage.test.js
++++ b/server/tests/unit/storage.test.js
+@@ -4,6 +4,7 @@ import { join } from 'node:path';
+ import { afterEach, describe, expect, it, vi } from 'vitest';
+ import {
+   CLOUDINARY_FOLDER,
++  STORAGE_NAMESPACES,
+   cloudinarySignature,
+   createCloudinaryStorage,
+   createDiskStorage,
+@@ -199,3 +200,59 @@ describe('createStorage', () => {
+     expect(createStorage(config).kind).toBe('cloudinary');
+   });
+ });
++
++describe('storage namespaces (patch 5)', () => {
++  const cloudinaryEnv = {
++    CLOUDINARY_CLOUD_NAME: 'demo',
++    CLOUDINARY_API_KEY: 'k',
++    CLOUDINARY_API_SECRET: 's',
++  };
++  const upload = async (storage, fetch) => {
++    const { key } = await storage.put({ buffer: Buffer.from('x'), extension: 'jpg' });
++    return { key, publicId: fetch.mock.calls.at(-1)[1].body.get('public_id') };
++  };
++
++  it('keeps documents in the Phase 3 folder by default (unchanged)', async () => {
++    const fetch = vi.fn(async () => new Response('{}', { status: 200 }));
++    const settings = { cloudName: 'demo', apiKey: 'k', apiSecret: 's' };
++    const { key, publicId } = await upload(createCloudinaryStorage(settings, { fetch }), fetch);
++    expect(publicId).toBe(`annmitra/documents/${key}`);
++    expect(STORAGE_NAMESPACES.documents.cloudinaryFolder).toBe(CLOUDINARY_FOLDER);
++  });
++
++  it('puts donation photos in their own folder for upload, download and delete', async () => {
++    const fetch = vi.fn(async () => new Response('{}', { status: 200 }));
++    const config = testConfig(cloudinaryEnv);
++    const storage = createCloudinaryStorage(config.cloudinary, {
++      fetch,
++      folder: STORAGE_NAMESPACES['donation-photos'].cloudinaryFolder,
++    });
++    const { key, publicId } = await upload(storage, fetch);
++    expect(publicId).toBe(`annmitra/donation-photos/${key}`);
++    await storage.get(key);
++    expect(new URL(fetch.mock.calls.at(-1)[0]).searchParams.get('public_id')).toBe(publicId);
++    await storage.remove(key);
++    expect(fetch.mock.calls.at(-1)[1].body.get('public_id')).toBe(publicId);
++    expect(createStorage(config, { namespace: 'donation-photos' }).kind).toBe('cloudinary');
++  });
++
++  it('keeps development donation photos apart from documents', async () => {
++    const dir = await mkdtemp(join(tmpdir(), 'annmitra-ns-'));
++    try {
++      const photos = createDiskStorage(join(dir, STORAGE_NAMESPACES['donation-photos'].diskSubdir));
++      const documents = createDiskStorage(dir);
++      const { key } = await photos.put({ buffer: Buffer.from('photo'), extension: 'jpg' });
++      await expect(documents.get(key)).rejects.toThrow();
++      expect((await photos.get(key)).toString()).toBe('photo');
++    } finally {
++      await rm(dir, { recursive: true, force: true });
++    }
++  });
++
++  it('refuses an unknown namespace, including prototype keys', () => {
++    for (const namespace of ['photos', '__proto__', 'constructor', '']) {
++      expect(() => createStorage(testConfig(), { namespace })).toThrow(/Unknown storage namespace/);
++    }
++    expect(createStorage(testConfig()).kind).toBe('memory');
++  });
++});

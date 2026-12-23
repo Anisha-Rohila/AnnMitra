@@ -142,7 +142,9 @@ describe('CORS on /api/v1', () => {
     expect(res.headers['access-control-allow-origin']).toBe(ALLOWED);
     // PUT and PATCH arrived with Phase 3 (profiles, organisations, settings).
     expect(res.headers['access-control-allow-methods']).toBe('GET,POST,PUT,PATCH,DELETE');
-    expect(res.headers['access-control-allow-headers']).toBe('Content-Type,Authorization');
+    expect(res.headers['access-control-allow-headers']).toBe(
+      'Content-Type,Authorization,Idempotency-Key',
+    );
   });
 
   it('keeps CORS headers on a 404 under /api/v1, so the client can read the code', async () => {
