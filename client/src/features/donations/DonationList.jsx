@@ -27,7 +27,8 @@ export const LIST_LABELS = Object.freeze({
  *
  * @param {{
  *   state: 'loading' | 'error' | 'ready',
- *   data?: { items: object[], total: number, page: number, pageSize: number, serverTime: string },
+ *   data?: { items: object[], total: number, page: number, pageSize: number, serverTime: string,
+ *     receivedAt: number },
  *   onRetry: () => void,
  *   onCancel: (id: string) => Promise<void>,
  *   onPage: (page: number) => void,
@@ -100,7 +101,11 @@ export function DonationList({ state, data, onRetry, onCancel, onPage }) {
             tabIndex={-1}
             className="space-y-2"
           >
-            <DonationSummary donation={donation} serverTime={data.serverTime} />
+            <DonationSummary
+              donation={donation}
+              serverTime={data.serverTime}
+              receivedAt={data.receivedAt}
+            />
             {cancelError?.id === donation.id && (
               <Alert tone="error" focus>
                 {requestMessageFor(cancelError.code)}

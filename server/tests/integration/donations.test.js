@@ -5,6 +5,12 @@ import express from 'express';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import mongoose from 'mongoose';
+import {
+  ALLERGENS,
+  DONATION_LIMITS,
+  DONATION_VALIDATION_CODES as CODES,
+  INGREDIENT_FLAGS,
+} from '@annmitra/shared';
 import { clearDatabase, startTestDatabase } from '../helpers/db.js';
 import { buildTestApp } from '../helpers/auth.js';
 import { signIn } from '../helpers/phase3.js';
@@ -506,6 +512,56 @@ describe('POST /donations', () => {
     const big = Buffer.concat([png(), Buffer.alloc(5 * 1024 * 1024)]);
     const res = await post(app, token, { photos: [big] });
     expect(res.body.error.code).toBe('FILE_TOO_LARGE');
+  });
+
+  it('accepts a large valid listing (20 items, Hindi text) that the old 16 KiB limit refused', async () => {
+    const { app } = build();
+    const { token } = await signIn(app);
+    const [base] = payload().items;
+    const item = (i) => ({
+      ...base,
+      name: `${'बिस्कुट पैकेट '.repeat(5)}${i}`.slice(0, DONATION_LIMITS.itemNameMax),
+      allergens: { status: 'declared', items: [...ALLERGENS] },
+      ingredientFlags: Object.fromEntries(INGREDIENT_FLAGS.map((flag) => [flag, 'unknown'])),
+      packaged: { ...base.packaged, batchNumber: 'B'.repeat(DONATION_LIMITS.batchNumberMax) },
+    });
+    const data = payload({
+      items: Array.from({ length: DONATION_LIMITS.itemsMax }, (_, i) => item(i)),
+      notes: 'कृपया पीछे के गेट से लें। '.repeat(30).slice(0, DONATION_LIMITS.notesMax).trim(),
+    });
+    const size = Buffer.byteLength(JSON.stringify(data));
+    expect(size).toBeGreaterThan(16 * 1024);
+    expect(size).toBeLessThanOrEqual(DONATION_LIMITS.dataMaxBytes);
+    const res = await post(app, token, { data });
+    expect(res.status).toBe(201);
+    expect(res.body.donation.items).toHaveLength(DONATION_LIMITS.itemsMax);
+    expect(res.body.donation.notes).toBe(data.notes);
+  });
+
+  it('refuses a data part over the limit with DATA_TOO_LARGE on data, storing nothing', async () => {
+    const { app } = build();
+    const { token } = await signIn(app);
+    const data = JSON.stringify(payload({ notes: 'a'.repeat(DONATION_LIMITS.dataMaxBytes) }));
+    const res = await post(app, token, { data });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    expect(codesOf(res)).toEqual([`data:${CODES.DATA_TOO_LARGE}`]);
+    expect(await Donation.countDocuments()).toBe(0);
+    expect(storage.files.size).toBe(0);
+  });
+
+  it('reads a data part of exactly the limit; only the schema refuses it', async () => {
+    const { app } = build();
+    const { token } = await signIn(app);
+    const json = JSON.stringify(payload({ notes: '' }));
+    const data = json.replace(
+      '"notes":""',
+      `"notes":"${'a'.repeat(DONATION_LIMITS.dataMaxBytes - json.length)}"`,
+    );
+    expect(Buffer.byteLength(data)).toBe(DONATION_LIMITS.dataMaxBytes);
+    const res = await post(app, token, { data });
+    expect(res.status).toBe(400);
+    expect(codesOf(res)).toEqual(['notes:TEXT_INVALID']);
   });
 
   it('refuses malformed JSON and extra multipart fields', async () => {

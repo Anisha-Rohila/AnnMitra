@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ALLERGENS,
+  DONATION_LIMITS,
   DONATION_VALIDATION_CODES as CODES,
   INGREDIENT_FLAGS,
+  TEXT_MAX_LENGTH,
   VALIDATION_CODES,
   activateFoodSafetyRuleSchema,
   cancelDonationSchema,
@@ -308,6 +311,82 @@ const rule = {
   citations: [citation],
   rationale: 'Fixture rationale',
 };
+
+/**
+ * The largest listing the schema accepts: every list full, every text at its maximum in `ch`,
+ * the longest enum values, 40-character instants and numbers whose JSON is 24–25 characters.
+ */
+function largestListing(ch) {
+  const text = (n) => ch.repeat(n);
+  const long = 0.0000012345678901234567; // JSON: 24 characters
+  const instant = '2026-12-23T10:00:00.12345678901234+05:30'; // 40 characters, the schema maximum
+  const longestItem = () => ({
+    name: text(DONATION_LIMITS.itemNameMax),
+    category: 'packaged_sealed',
+    diet: 'non_veg',
+    quantity: { value: long, unit: 'packets' },
+    allergens: { status: 'declared', items: [...ALLERGENS] },
+    ingredientFlags: Object.fromEntries(INGREDIENT_FLAGS.map((flag) => [flag, 'unknown'])),
+    packaged: {
+      useBy: '2026-12-31',
+      bestBefore: '2026-12-31',
+      labelStorage: 'room_temperature',
+      batchNumber: text(DONATION_LIMITS.batchNumberMax),
+      manufacturedOn: '2026-12-01',
+      unopened: true,
+      storedAsLabelled: true,
+    },
+  });
+  return {
+    items: Array.from({ length: DONATION_LIMITS.itemsMax }, longestItem),
+    servings: DONATION_LIMITS.servingsMax,
+    estKg: long,
+    storage: 'room_temperature',
+    preparedAt: instant,
+    safeUntil: instant,
+    pickupWindow: { start: instant, end: instant },
+    location: { lat: 12.345678901234567, lng: 76.34567890123456 },
+    address: {
+      line1: text(TEXT_MAX_LENGTH),
+      line2: text(TEXT_MAX_LENGTH),
+      city: text(100),
+      state: text(100),
+      postalCode: '560001',
+      landmark: text(TEXT_MAX_LENGTH),
+    },
+    notes: text(DONATION_LIMITS.notesMax),
+    temperatureC: -long,
+    declaration: { version: text(DONATION_LIMITS.declarationVersionMax), accepted: true },
+  };
+}
+const jsonBytes = (value) => new TextEncoder().encode(JSON.stringify(value)).length;
+
+describe('DONATION_LIMITS.dataMaxBytes (the server’s multer fieldSize)', () => {
+  it.each([
+    ['ASCII', 'a'],
+    ['Devanagari, 3 bytes a character', 'क'],
+    ['characters JSON escapes to 6 bytes', '\u0001'],
+  ])('fits the largest valid listing with %s text', (_, ch) => {
+    const listing = largestListing(ch);
+    const parsed = parseOk(createDonationSchema, listing);
+    // Both what the client builds and the schema's parsed output must fit.
+    expect(jsonBytes(listing)).toBeLessThanOrEqual(DONATION_LIMITS.dataMaxBytes);
+    expect(jsonBytes(parsed)).toBeLessThanOrEqual(DONATION_LIMITS.dataMaxBytes);
+  });
+
+  it('is the computed maximum rounded up to a whole KiB, not an arbitrary allowance', () => {
+    const largest = jsonBytes(largestListing('\u0001'));
+    expect(largest).toBe(38_108);
+    expect(largest).toBeGreaterThan(16 * 1024); // the old limit refused valid listings
+    expect(DONATION_LIMITS.dataMaxBytes - largest).toBeLessThan(4 * 1024);
+  });
+
+  it('builds a listing at every maximum: one more character anywhere is refused', () => {
+    const over = largestListing('a');
+    over.notes += 'a';
+    expect(createDonationSchema.safeParse(over).success).toBe(false);
+  });
+});
 
 describe('food-safety rule schemas (ADR-0015 D16)', () => {
   it('parses a valid rule', () => {

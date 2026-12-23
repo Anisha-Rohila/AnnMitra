@@ -37,6 +37,29 @@ describe('DonationList', () => {
     expect(onRetry).toHaveBeenCalledOnce();
   });
 
+  it('counts down from when its response arrived, so cached data never shows extra time', () => {
+    // The page (server time 12:00) arrived 10 minutes before this render, as when cached data
+    // is shown again: 6 h 20 min of the 6 h 30 min are left. Counting from the render instead
+    // would show 6 h 30 min, more time than is left.
+    const arrived = Date.parse('2026-12-23T12:00:00.000Z');
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(arrived + 10 * 60_000);
+    try {
+      render(
+        <DonationList
+          state="ready"
+          data={data([item('a')], { receivedAt: arrived })}
+          onRetry={noop}
+          onCancel={noop}
+          onPage={noop}
+        />,
+      );
+      expect(screen.getByText('6 h 20 min')).toBeInTheDocument();
+      expect(screen.queryByText('6 h 30 min')).toBeNull();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('shows an empty state', () => {
     render(
       <DonationList state="ready" data={data([])} onRetry={noop} onCancel={noop} onPage={noop} />,

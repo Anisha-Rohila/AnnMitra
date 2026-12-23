@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { CATEGORY_LABELS, DISCLAIMER, LABELS, STORAGE_LABELS } from './copy.js';
 import { Countdown } from './Countdown.jsx';
 
@@ -17,12 +16,13 @@ const ist = (iso) =>
 
 /**
  * Read-only summary of a donation as returned by the server (`donationToJSON`). Every time is
- * shown in Asia/Kolkata. Not routed.
- * @param {{ donation: object, serverTime: string, receivedAt?: number }} props
+ * shown in Asia/Kolkata. Not routed. `receivedAt` is the device time when the response holding
+ * `serverTime` arrived; it must come with that response (see `fetchMyDonations`). A time taken
+ * here instead would be wrong after a reload or for cached data, and could show more time left
+ * than there is.
+ * @param {{ donation: object, serverTime: string, receivedAt: number }} props
  */
 export function DonationSummary({ donation, serverTime, receivedAt }) {
-  // Time the response was received, captured once (not on every render).
-  const [fallbackReceivedAt] = useState(() => Date.now());
   return (
     <article className="space-y-3 rounded-2xl border border-line bg-white p-4">
       <header className="flex items-center justify-between gap-2">
@@ -50,11 +50,7 @@ export function DonationSummary({ donation, serverTime, receivedAt }) {
         </dd>
       </dl>
       {donation.status === 'listed' && (
-        <Countdown
-          safeUntil={donation.safeUntil}
-          serverTime={serverTime}
-          receivedAt={receivedAt ?? fallbackReceivedAt}
-        />
+        <Countdown safeUntil={donation.safeUntil} serverTime={serverTime} receivedAt={receivedAt} />
       )}
       <p className="text-sm text-ink-muted">{DISCLAIMER}</p>
     </article>

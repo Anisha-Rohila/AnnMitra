@@ -31,13 +31,19 @@ export async function createDonation({ data, photos, key }) {
   return apiRequest('/donations', { method: 'POST', form, headers: { 'Idempotency-Key': key } });
 }
 
-/** The caller's listings, newest first. @param {{ page?: number, status?: string }} [query] */
+/**
+ * The caller's listings, newest first, with `receivedAt`: the device time when this response
+ * arrived. With `serverTime` it gives the countdown's clock offset, so it is kept with the
+ * response (and in the query cache) rather than taken later when a card is shown.
+ * @param {{ page?: number, status?: string }} [query]
+ */
 export async function fetchMyDonations({ page, status } = {}) {
   const params = new URLSearchParams();
   if (page && page > 1) params.set('page', String(page));
   if (status) params.set('status', status);
   const query = params.toString();
-  return apiRequest(`/donations/mine${query ? `?${query}` : ''}`);
+  const body = await apiRequest(`/donations/mine${query ? `?${query}` : ''}`);
+  return { ...body, receivedAt: Date.now() };
 }
 
 /** Cancel a listed donation. @returns {Promise<{ donation: object }>} */

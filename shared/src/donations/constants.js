@@ -124,6 +124,16 @@ export const DONATION_LIMITS = Object.freeze({
   /** `preparedAt` may be at most this far in the future (client clock skew). */
   preparedAtSkewMs: 5 * 60 * 1000,
   declarationVersionMax: 40,
+  /**
+   * Largest `data` part of `POST /donations`, in UTF-8 bytes (the server's multer `fieldSize`).
+   * The form sends `createDonationSchema`'s parsed output, whose JSON is at most 38,108 bytes:
+   * every field at its maximum, with text made of characters that JSON escapes to 6 bytes
+   * (`\u0001`); Devanagari text at every maximum is 26,888 bytes. 40 KiB is that maximum rounded
+   * up. A shared test recomputes it, so a schema change that outgrows this limit fails. (Raw
+   * input can be longer, as text is trimmed before its length is checked and JSON may hold any
+   * amount of whitespace; such a request gets `DATA_TOO_LARGE`.)
+   */
+  dataMaxBytes: 40 * 1024,
 });
 
 export const RULE_LIMITS = Object.freeze({
@@ -167,6 +177,8 @@ export const DONATION_VALIDATION_CODES = Object.freeze({
   PICKUP_WINDOW_AFTER_SAFE_UNTIL: 'PICKUP_WINDOW_AFTER_SAFE_UNTIL',
   DECLARATION_REQUIRED: 'DECLARATION_REQUIRED',
   DECLARATION_VERSION_INVALID: 'DECLARATION_VERSION_INVALID',
+  /** The listing's `data` part is over `DONATION_LIMITS.dataMaxBytes`. */
+  DATA_TOO_LARGE: 'DATA_TOO_LARGE',
   BASIS_INVALID: 'BASIS_INVALID',
   MAX_HOURS_INVALID: 'MAX_HOURS_INVALID',
   CITATIONS_INVALID: 'CITATIONS_INVALID',

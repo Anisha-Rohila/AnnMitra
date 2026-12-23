@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderApp } from '../../test/renderApp.jsx';
 import { mockApi, publicConfig, signedOutRefresh, userFixture } from '../../test/mockApi.js';
@@ -80,6 +80,39 @@ describe('donor "My listings" page (patch 6)', () => {
     expect(await screen.findByText('Use-by time passed')).toBeInTheDocument();
     expect(calls.filter((c) => c.path === '/donations/mine')).toHaveLength(2);
     expect(screen.queryByRole('button', { name: LIST_LABELS.cancel })).toBeNull();
+  });
+
+  it('after a reload, counts down from the new response, not from when the page opened', async () => {
+    const donor = userFixture({ role: 'donor' });
+    let device = Date.parse('2026-12-23T12:00:00.000Z'); // the device clock matches the server
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => device);
+    let cancelled = false;
+    try {
+      mockApi({
+        ...signedInAs(donor),
+        'GET /donations/mine': () => {
+          const response = page([listing('a', cancelled ? 'cancelled' : 'listed'), listing('b')]);
+          return { body: { ...response.body, serverTime: new Date(device).toISOString() } };
+        },
+        'POST /donations/a/cancel': () => {
+          cancelled = true;
+          return { body: { donation: listing('a', 'cancelled') } };
+        },
+      });
+      renderApp('/donations/mine');
+      expect(await screen.findAllByText('6 h 30 min')).toHaveLength(2);
+      device += 10 * 60_000; // ten minutes later the donor cancels "a", which reloads the list
+      const user = userEvent.setup();
+      await user.click(screen.getAllByRole('button', { name: LIST_LABELS.cancel })[0]);
+      await user.click(screen.getByRole('button', { name: LIST_LABELS.confirm }));
+      expect(await screen.findByText('Cancelled')).toBeInTheDocument();
+      // "b" has 6 h 20 min left. Pairing the reloaded server time with the time the page
+      // opened would take the ten minutes off twice and show 6 h 10 min.
+      await waitFor(() => expect(screen.getByText('6 h 20 min')).toBeInTheDocument());
+      expect(screen.queryByText('6 h 10 min')).toBeNull();
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   // The app retries a 5xx twice with backoff (Phase 2 query client), so the error shows after

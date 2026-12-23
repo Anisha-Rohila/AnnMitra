@@ -75,4 +75,19 @@ describe('donationsApi', () => {
     ]);
     expect(calls[2].body).toEqual({ reason: 'Plans changed' });
   });
+
+  it('records when each list response arrived, with its server time', async () => {
+    let serverTime = '2026-12-23T12:00:00.000Z';
+    mockApi({ 'GET /donations/mine': () => ({ body: { items: [], serverTime } }) });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    try {
+      expect(await fetchMyDonations()).toEqual({ items: [], serverTime, receivedAt: 1_000 });
+      // A reload gets its own arrival time, never the first one.
+      serverTime = '2026-12-23T12:10:00.000Z';
+      clock.mockReturnValue(601_000);
+      expect(await fetchMyDonations()).toEqual({ items: [], serverTime, receivedAt: 601_000 });
+    } finally {
+      clock.mockRestore();
+    }
+  });
 });

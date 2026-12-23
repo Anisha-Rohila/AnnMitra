@@ -97,6 +97,7 @@ export const CODE_MESSAGES = Object.freeze({
   RULE_STATE_CONFLICT: 'This rule changed since you opened it. Reload and try again.',
   NUMBER_INVALID: 'Enter a valid number.',
   TEXT_INVALID: 'This text is too long or not allowed.',
+  [CODES.DATA_TOO_LARGE]: 'This listing is too long. Remove some items or shorten the notes.',
   LOCATION_INVALID: 'Enter a location in India.',
   POSTAL_CODE_INVALID: 'Enter a 6-digit PIN code.',
   PHOTOS_REQUIRED: 'Add at least one photo.',

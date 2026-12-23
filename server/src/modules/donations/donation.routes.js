@@ -3,6 +3,8 @@ import multer from 'multer';
 import {
   API_ERROR_CODES,
   AUTH_ERROR_CODES,
+  DONATION_LIMITS,
+  DONATION_VALIDATION_CODES,
   ROLES,
   VALIDATION_CODES,
   cancelDonationSchema,
@@ -37,7 +39,8 @@ const upload = multer({
     fileSize: PHOTO_LIMITS.maxBytes,
     files: PHOTO_LIMITS.maxFiles,
     fields: 1,
-    fieldSize: 16 * 1024,
+    // Fits the largest listing the shared schema accepts (DONATION_LIMITS.dataMaxBytes).
+    fieldSize: DONATION_LIMITS.dataMaxBytes,
     parts: PHOTO_LIMITS.maxFiles + 1,
   },
 }).array('photos', PHOTO_LIMITS.maxFiles);
@@ -55,6 +58,15 @@ function parsePhotos(req, res, next) {
     return;
   }
   upload(req, res, (error) => {
+    if (error?.code === 'LIMIT_FIELD_VALUE') {
+      // Only `data` can be this long (`fields: 1`): name it, so the donor knows what to shorten.
+      next(
+        new AppError(400, AUTH_ERROR_CODES.VALIDATION_ERROR, {
+          details: [{ path: 'data', code: DONATION_VALIDATION_CODES.DATA_TOO_LARGE }],
+        }),
+      );
+      return;
+    }
     if (error) {
       const [status, code] = MULTER_CODES[error.code] ?? [400, AUTH_ERROR_CODES.VALIDATION_ERROR];
       next(new AppError(status, code));
