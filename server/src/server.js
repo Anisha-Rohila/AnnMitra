@@ -37,12 +37,13 @@ async function main() {
   }
 
   const emailSender = createBackgroundSender({ mailer: createMailer(config, logger), logger });
+  const donations = createDonationDependencies(config);
   const app = createApp({
     config,
     logger,
     emailSender,
     storage: createStorage(config),
-    donations: createDonationDependencies(config),
+    donations,
   });
   const server = app.listen(config.port, () => {
     logger.info({ port: config.port, nodeEnv: config.nodeEnv }, 'API server listening');
@@ -53,6 +54,8 @@ async function main() {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info({ signal }, 'Shutting down');
+    // Refuse new and waiting photo posts with 503 now; running ones stop at their next photo (C1).
+    donations.photoSlots.close();
     // Stop accepting connections, wait for pending emails, then close the database.
     closeGracefully({
       closeServer: () => new Promise((resolve) => server.close(() => resolve())),

@@ -1,4 +1,8 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import http from 'node:http';
+import express from 'express';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import mongoose from 'mongoose';
 import { clearDatabase, startTestDatabase } from '../helpers/db.js';
@@ -8,7 +12,14 @@ import { createMemoryStorage } from '../../src/config/storage.js';
 import { Donation } from '../../src/modules/donations/donation.model.js';
 import { USE_BY_CUTOFF } from '../../src/modules/donations/donation.domain.js';
 import { createDonationService } from '../../src/modules/donations/donation.service.js';
-import { createDonationRouter } from '../../src/modules/donations/donation.routes.js';
+import {
+  UPLOAD_DEADLINE_MS,
+  admitPost,
+  createDonationRouter,
+  endAdmissionOnError,
+  uploadDeadline,
+} from '../../src/modules/donations/donation.routes.js';
+import { createPhotoSlots } from '../../src/modules/donations/photoSlots.js';
 import { createExpireOne } from '../../src/modules/donations/expireOne.js';
 import { createExpiryRunner } from '../../src/modules/donations/expiryRunner.js';
 import { findOrphanPhotos } from '../../src/modules/donations/orphanPhotos.js';
@@ -68,13 +79,28 @@ let failPutAt;
 const fail = { process: false, remove: false, get: false };
 /** Photos being processed at once, and the most seen (the service must process one at a time). */
 const processing = { active: 0, max: 0 };
-const logger = { error: vi.fn(), info: vi.fn() };
+/** When set, the fake processor waits for it before each photo (C1 tests). */
+let holdProcessing;
+/** When set, the photo store waits for it before each put (C1 tests). */
+let holdPut;
+let putCalls = 0;
+const logger = { error: vi.fn(), info: vi.fn(), warn: vi.fn() };
 
-function build({ cutoff = USE_BY_CUTOFF, declarations = FIXTURE_DECLARATIONS, pilot = {} } = {}) {
+function build({
+  cutoff = USE_BY_CUTOFF,
+  declarations = FIXTURE_DECLARATIONS,
+  pilot = {},
+  photoSlots,
+  uploadLimiter,
+  uploadDeadlineMs,
+  withRouterLogger = true,
+} = {}) {
   // `null` means the real, empty shared map (no injection).
   storage = createMemoryStorage();
   const photoStore = {
     put: async (file) => {
+      putCalls += 1;
+      if (holdPut) await holdPut;
       if (failPutAt !== undefined && storage.files.size === failPutAt) {
         throw new Error('storage down');
       }
@@ -95,6 +121,7 @@ function build({ cutoff = USE_BY_CUTOFF, declarations = FIXTURE_DECLARATIONS, pi
     processPhoto: async ({ buffer, mimeType, width, height }) => {
       processing.active += 1;
       processing.max = Math.max(processing.max, processing.active);
+      if (holdProcessing) await holdProcessing;
       await new Promise((resolve) => setImmediate(resolve)); // let parallel calls overlap
       processing.active -= 1;
       if (fail.process) throw new Error('libvips: corrupt header at /tmp/upload-123');
@@ -112,11 +139,23 @@ function build({ cutoff = USE_BY_CUTOFF, declarations = FIXTURE_DECLARATIONS, pi
     declarationVersions: declarations ?? undefined,
     nodeEnv: 'test',
     now: () => NOW,
+    photoSlots,
     logger,
   });
   const { app } = buildTestApp({
     mountApiV1: (router, { authenticate }) => {
-      router.use('/donations', createDonationRouter({ authenticate, donations, now: () => NOW }));
+      router.use(
+        '/donations',
+        createDonationRouter({
+          authenticate,
+          donations,
+          photoSlots,
+          uploadLimiter,
+          uploadDeadlineMs,
+          ...(withRouterLogger ? { logger } : {}),
+          now: () => NOW,
+        }),
+      );
     },
   });
   return { app, donations };
@@ -185,8 +224,12 @@ beforeEach(async () => {
   failPutAt = undefined;
   Object.assign(fail, { process: false, remove: false, get: false });
   Object.assign(processing, { active: 0, max: 0 });
+  holdProcessing = undefined;
+  holdPut = undefined;
+  putCalls = 0;
   rules = [fixtureRule];
   logger.error.mockClear();
+  logger.warn.mockClear();
 });
 
 describe('POST /donations', () => {
@@ -1524,5 +1567,726 @@ describe('orphan photo report (recovery tooling, report only)', () => {
     await expect(findOrphanPhotos('x')).rejects.toThrow(TypeError);
     await expect(findOrphanPhotos([], { now: new Date('x') })).rejects.toThrow(TypeError);
     await expect(findOrphanPhotos([], { minAgeMs: -1 })).rejects.toThrow(TypeError);
+  });
+});
+
+describe('process-wide photo limits (C1)', () => {
+  const BOUNDARY = 'c1-test-boundary';
+  /** A complete multipart body, as the client sends it. */
+  function multipart(data = payload(), photos = [png()]) {
+    const parts = [
+      `--${BOUNDARY}\r\nContent-Disposition: form-data; name="data"\r\n\r\n${JSON.stringify(data)}\r\n`,
+      ...photos.map((photo, i) =>
+        Buffer.concat([
+          Buffer.from(
+            `--${BOUNDARY}\r\nContent-Disposition: form-data; name="photos"; filename="p${i}.png"\r\nContent-Type: image/png\r\n\r\n`,
+          ),
+          photo,
+          Buffer.from('\r\n'),
+        ]),
+      ),
+      `--${BOUNDARY}--\r\n`,
+    ];
+    return Buffer.concat(parts.map((part) => (Buffer.isBuffer(part) ? part : Buffer.from(part))));
+  }
+
+  let server;
+  async function listen(app) {
+    server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  }
+  afterEach(async () => {
+    // Drop any connection a failed test left open, so cleanup never waits for it.
+    server?.closeAllConnections();
+    if (server) await new Promise((resolve) => server.close(resolve));
+    server = undefined;
+  });
+
+  /**
+   * A POST over a raw connection: `send` is written at once; with `declaredLength` larger than
+   * `send`, the rest of the body never arrives (an upload still in progress).
+   */
+  function rawPost(
+    token,
+    { send = multipart(), declaredLength = send.length, key = 'c1-test-key' } = {},
+  ) {
+    const req = http.request({
+      host: '127.0.0.1',
+      port: server.address().port,
+      method: 'POST',
+      path: '/api/v1/donations',
+      agent: false,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Idempotency-Key': key,
+        'Content-Type': `multipart/form-data; boundary=${BOUNDARY}`,
+        'Content-Length': declaredLength,
+      },
+    });
+    const response = new Promise((resolve) => {
+      req.on('response', (res) => {
+        let text = '';
+        res.on('data', (chunk) => (text += chunk));
+        res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(text || '{}') }));
+      });
+      req.on('error', (error) => resolve({ error: error.code }));
+    });
+    req.write(send);
+    if (declaredLength === send.length) req.end();
+    return { req, response };
+  }
+  const within = (promise, ms = 3_000) =>
+    Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve('timed out'), ms))]);
+  const expectNothingStored = async () => {
+    expect(await Donation.countDocuments()).toBe(0);
+    expect(storage.files.size).toBe(0);
+  };
+  const busyReasons = () =>
+    logger.error.mock.calls
+      .filter(([entry]) => entry?.event === 'donation_photo_slots_busy')
+      .map(([entry]) => entry.reason);
+
+  it('refuses a post with 503 before reading its body when the admission limit is reached', async () => {
+    const photoSlots = createPhotoSlots({ maxPending: 1 });
+    const { app } = build({ photoSlots });
+    const { token } = await signIn(app);
+    await listen(app);
+    const other = photoSlots.tryEnter(); // another donor's post in progress
+
+    // Only the first 100 bytes of a 20 MiB body are ever sent: a reply proves nothing waited for it.
+    const { req, response } = rawPost(token, {
+      send: multipart().subarray(0, 100),
+      declaredLength: 20 * 1024 * 1024,
+    });
+    const res = await within(response);
+    req.destroy();
+    expect(res).toEqual({ status: 503, body: { error: { code: 'STORAGE_UNAVAILABLE' } } });
+    expect(processing.max).toBe(0);
+    await expectNothingStored();
+    expect(photoSlots.stats()).toMatchObject({ pending: 1, active: 0, queued: 0 });
+
+    other();
+    expect((await post(app, token)).status).toBe(201);
+    expect(photoSlots.stats()).toMatchObject({ pending: 0, active: 0, queued: 0 });
+  });
+
+  it('frees the admission place after success, a processing failure and a rejected upload', async () => {
+    const photoSlots = createPhotoSlots({ maxPending: 1 });
+    const { app } = build({ photoSlots });
+    const { token } = await signIn(app);
+
+    // The post holds the only place while it runs: a second post is refused meanwhile.
+    let release;
+    holdProcessing = new Promise((resolve) => (release = resolve));
+    const first = post(app, token).then((res) => res);
+    await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(1));
+    const meanwhile = await post(app, token, { key: 'c1-meanwhile' });
+    expect([meanwhile.status, meanwhile.body.error.code]).toEqual([503, 'STORAGE_UNAVAILABLE']);
+    release();
+    holdProcessing = undefined;
+    expect((await first).status).toBe(201);
+    await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(0));
+
+    // Each later post is admitted (not 503), so each earlier one freed its place.
+    fail.process = true;
+    expect((await post(app, token, { key: 'c1-failure-1' })).status).toBe(400);
+    await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(0));
+    fail.process = false;
+
+    // Refused by multer (5 photos): the handler never runs, the place is still freed.
+    const tooMany = await post(app, token, { key: 'c1-failure-2', photos: Array(5).fill(png()) });
+    expect([tooMany.status, tooMany.body.error.code]).toEqual([400, 'PHOTO_LIMIT']);
+    await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(0));
+    expect((await post(app, token, { key: 'c1-after' })).status).toBe(201);
+    expect(photoSlots.stats()).toMatchObject({ pending: 0, active: 0, queued: 0 });
+  });
+
+  it('a client that leaves before admission (during an async step before it) takes no place', async () => {
+    const photoSlots = createPhotoSlots({ maxPending: 1 });
+    const tryEnter = vi.spyOn(photoSlots, 'tryEnter');
+    // The route's async step just before admission (as `authenticate` awaiting the database):
+    // the first post waits here until the test lets it go on.
+    let arrived;
+    const reached = new Promise((resolve) => (arrived = resolve));
+    let resume;
+    let closedBeforeAdmission = false;
+    let held = false;
+    const uploadLimiter = (req, res, next) => {
+      if (held) return next();
+      held = true;
+      res.once('close', () => (closedBeforeAdmission = true));
+      new Promise((resolve) => (resume = resolve)).then(() => next());
+      arrived();
+    };
+    const { app } = build({ photoSlots, uploadLimiter });
+    const { token } = await signIn(app);
+    await listen(app);
+
+    const { req } = rawPost(token); // the whole upload is sent
+    await reached;
+    req.destroy(); // the client leaves while the step before admission is still waiting
+    await vi.waitFor(() => expect(closedBeforeAdmission).toBe(true)); // `close` has fired
+    resume(); // the step goes on, and admission runs for a post whose client has gone
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(tryEnter).not.toHaveBeenCalled();
+    expect(photoSlots.stats()).toMatchObject({ pending: 0, active: 0, queued: 0 });
+    expect(processing.max).toBe(0);
+    await expectNothingStored();
+
+    // The only place is still free: the next valid post is admitted and succeeds.
+    const next = await post(app, token, { key: 'c1-after-early-close' });
+    expect(next.status).toBe(201);
+    expect(tryEnter).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() =>
+      expect(photoSlots.stats()).toMatchObject({ pending: 0, active: 0, queued: 0 }),
+    );
+  });
+
+  it('frees the admission place when the client aborts during the upload, storing nothing', async () => {
+    const photoSlots = createPhotoSlots({ maxPending: 1 });
+    const { app } = build({ photoSlots });
+    const { token } = await signIn(app);
+    await listen(app);
+
+    const { req } = rawPost(token, {
+      send: multipart().subarray(0, 200),
+      declaredLength: 1024 * 1024,
+    });
+    await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(1));
+    req.destroy(); // the client gives up mid-upload
+    await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(0));
+    expect(processing.max).toBe(0);
+    await expectNothingStored();
+  });
+
+  it('a client that disconnects while its post waits keeps the place until the post is done', async () => {
+    const photoSlots = createPhotoSlots({ maxActive: 1, maxPending: 2, queueTimeoutMs: 60_000 });
+    const { app } = build({ photoSlots });
+    const { token } = await signIn(app);
+    await listen(app);
+    let finishOther;
+    const other = photoSlots.run(() => new Promise((resolve) => (finishOther = resolve)));
+
+    const { req } = rawPost(token);
+    await vi.waitFor(() => expect(photoSlots.stats()).toMatchObject({ pending: 1, queued: 1 }));
+    req.destroy(); // the client disconnects; the post still holds its photos in memory
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(photoSlots.stats()).toMatchObject({ pending: 1, queued: 1 });
+
+    finishOther();
+    await other;
+    await vi.waitFor(() => expect(photoSlots.stats()).toMatchObject({ pending: 0, active: 0 }));
+    // As before C1, a post whose client left is still completed: a retry replays it.
+    expect(await Donation.countDocuments()).toBe(1);
+  });
+
+  it('refuses with 503 when a post waits longer than the processing wait, storing nothing', async () => {
+    const photoSlots = createPhotoSlots({ maxActive: 1, maxPending: 2, queueTimeoutMs: 50 });
+    const { app } = build({ photoSlots });
+    const { token } = await signIn(app);
+    let finishOther;
+    const other = photoSlots.run(() => new Promise((resolve) => (finishOther = resolve)));
+
+    const res = await post(app, token);
+    expect([res.status, res.body]).toEqual([503, { error: { code: 'STORAGE_UNAVAILABLE' } }]);
+    await expectNothingStored();
+    expect(busyReasons()).toEqual(['queue_timeout']);
+    finishOther();
+    await other;
+    await vi.waitFor(() =>
+      expect(photoSlots.stats()).toMatchObject({ pending: 0, active: 0, queued: 0 }),
+    );
+  });
+
+  it('shutdown: processing, waiting and new posts all get 503 and store nothing', async () => {
+    const photoSlots = createPhotoSlots({ maxActive: 1, maxPending: 3, queueTimeoutMs: 60_000 });
+    const { app } = build({ photoSlots });
+    const [a, b, c] = [await signIn(app), await signIn(app), await signIn(app)];
+    let release;
+    holdProcessing = new Promise((resolve) => (release = resolve));
+
+    // Two photos: shutdown arrives while the first is being processed.
+    const processingPost = post(app, a.token, { photos: [png(), png()] }).then((res) => res);
+    await vi.waitFor(() => expect(processing.active).toBe(1));
+    const waitingPost = post(app, b.token).then((res) => res);
+    await vi.waitFor(() => expect(photoSlots.stats().queued).toBe(1));
+
+    photoSlots.close();
+    const waitingRes = await waitingPost;
+    expect([waitingRes.status, waitingRes.body.error.code]).toEqual([503, 'STORAGE_UNAVAILABLE']);
+    const newRes = await post(app, c.token);
+    expect([newRes.status, newRes.body.error.code]).toEqual([503, 'STORAGE_UNAVAILABLE']);
+    // Only the waiting post reached the service; the new one was refused before its upload.
+    expect(busyReasons()).toEqual(['shutting_down']);
+
+    // The photo under way finishes; the post stops before the second one.
+    release();
+    const done = await processingPost;
+    expect([done.status, done.body.error.code]).toEqual([503, 'STORAGE_UNAVAILABLE']);
+    expect(processing.max).toBe(1);
+    await expectNothingStored();
+    expect(busyReasons()).toEqual(['shutting_down', 'shutting_down']);
+    await vi.waitFor(() =>
+      expect(photoSlots.stats()).toEqual({ pending: 0, active: 0, queued: 0, closed: true }),
+    );
+  });
+
+  it('shutdown while a post is storing: it stops at the next photo and removes what it stored', async () => {
+    const photoSlots = createPhotoSlots({ maxActive: 1, maxPending: 2, queueTimeoutMs: 60_000 });
+    const { app } = build({ photoSlots });
+    const { token } = await signIn(app);
+    let release;
+    holdPut = new Promise((resolve) => (release = resolve));
+
+    const storingPost = post(app, token, { photos: [png(), png()] }).then((res) => res);
+    await vi.waitFor(() => expect(putCalls).toBe(1)); // both photos processed, first put under way
+    photoSlots.close();
+    release(); // the first photo is stored; the second is never started
+
+    const res = await storingPost;
+    expect([res.status, res.body.error.code]).toEqual([503, 'STORAGE_UNAVAILABLE']);
+    expect(putCalls).toBe(1); // the second photo was never stored
+    await expectNothingStored(); // and the first was removed again
+    await vi.waitFor(() =>
+      expect(photoSlots.stats()).toEqual({ pending: 0, active: 0, queued: 0, closed: true }),
+    );
+  });
+
+  it('shutdown while a post is still uploading: its upload is refused with 503, storing nothing', async () => {
+    const photoSlots = createPhotoSlots({ maxPending: 2 });
+    const { app } = build({ photoSlots });
+    const { token } = await signIn(app);
+    await listen(app);
+    const body = multipart();
+
+    const { req, response } = rawPost(token, {
+      send: body.subarray(0, 100),
+      declaredLength: body.length,
+    });
+    await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(1));
+    photoSlots.close();
+    req.end(body.subarray(100)); // the rest of the upload arrives after shutdown began
+
+    const res = await within(response);
+    expect(res).toEqual({ status: 503, body: { error: { code: 'STORAGE_UNAVAILABLE' } } });
+    expect(processing.max).toBe(0);
+    await expectNothingStored();
+    expect(busyReasons()).toEqual(['shutting_down']);
+    await vi.waitFor(() =>
+      expect(photoSlots.stats()).toEqual({ pending: 0, active: 0, queued: 0, closed: true }),
+    );
+  });
+
+  describe('admission while the post is between its upload and its handler', () => {
+    /**
+     * The route's admission steps around a gate standing in for the moment after multer has read
+     * the upload and before the handler starts: `admitPost`, the gate, a handler that records it
+     * ran, and `endAdmissionOnError`, as in `createDonationRouter`.
+     */
+    function gatedApp(photoSlots) {
+      const gates = [];
+      const handled = [];
+      const closedAtGate = [];
+      const app = express();
+      app.post(
+        '/post/:id',
+        admitPost(photoSlots),
+        (req, res, next) => {
+          res.once('close', () => closedAtGate.push(req.params.id));
+          let open;
+          const gate = new Promise((resolve) => (open = resolve));
+          gates.push({ id: req.params.id, open: (error) => open(error) });
+          gate.then((error) => next(error));
+        },
+        (req, res) => {
+          handled.push(req.params.id);
+          res.json({ ok: true });
+          req.endAdmission?.();
+        },
+        endAdmissionOnError,
+      );
+      app.use((error, req, res, next) => {
+        void next;
+        res.status(error.status ?? 500).json({ error: { code: error.code ?? 'TEST_ERROR' } });
+      });
+      return { app, gates, handled, closedAtGate };
+    }
+    function send(id) {
+      const req = http.request({
+        host: '127.0.0.1',
+        port: server.address().port,
+        method: 'POST',
+        path: `/post/${id}`,
+        agent: false,
+        headers: { 'Content-Type': 'text/plain', 'Content-Length': 2 },
+      });
+      const response = new Promise((resolve) => {
+        req.on('response', (res) => {
+          let text = '';
+          res.on('data', (chunk) => (text += chunk));
+          res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(text || '{}') }));
+        });
+        req.on('error', (error) => resolve({ error: error.code }));
+      });
+      req.end('ok'); // the whole body is sent: the "upload" is complete
+      return { req, response };
+    }
+
+    it('a client that disconnects after its upload, before the handler starts, keeps its place', async () => {
+      const photoSlots = createPhotoSlots({ maxPending: 1 });
+      const { app, gates, handled, closedAtGate } = gatedApp(photoSlots);
+      await listen(app);
+
+      const first = send('a');
+      await vi.waitFor(() => expect(gates).toHaveLength(1));
+      first.req.destroy(); // disconnect now: upload done, handler not started
+      await vi.waitFor(() => expect(closedAtGate).toEqual(['a'])); // the server saw the close
+      expect(photoSlots.stats().pending).toBe(1); // still counted: it still holds its upload
+
+      // The limit holds during the race: another post is refused.
+      const second = await within(send('b').response);
+      expect(second).toEqual({ status: 503, body: { error: { code: 'STORAGE_UNAVAILABLE' } } });
+
+      gates[0].open(); // the handler now runs for the post whose client left
+      await vi.waitFor(() => expect(handled).toEqual(['a']));
+      await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(0));
+
+      const third = send('c');
+      await vi.waitFor(() => expect(gates).toHaveLength(2));
+      gates[1].open();
+      expect(await within(third.response)).toEqual({ status: 200, body: { ok: true } });
+      await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(0));
+    });
+
+    it('six disconnected posts between upload and handler still fill the limit of six', async () => {
+      const photoSlots = createPhotoSlots({ maxPending: 6 });
+      const { app, gates, handled, closedAtGate } = gatedApp(photoSlots);
+      await listen(app);
+      const ids = ['1', '2', '3', '4', '5', '6'];
+
+      const sent = ids.map((id) => send(id));
+      await vi.waitFor(() => expect(gates).toHaveLength(6));
+      sent.forEach(({ req }) => req.destroy());
+      await vi.waitFor(() => expect(closedAtGate.toSorted()).toEqual(ids));
+      expect(photoSlots.stats().pending).toBe(6);
+      const seventh = await within(send('7').response);
+      expect(seventh).toEqual({ status: 503, body: { error: { code: 'STORAGE_UNAVAILABLE' } } });
+      expect(photoSlots.stats().pending).toBe(6); // never above the limit
+
+      gates.forEach((gate) => gate.open());
+      await vi.waitFor(() => expect(handled.toSorted()).toEqual(ids));
+      await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(0));
+    });
+
+    it('an error after the client left frees the place exactly once', async () => {
+      const photoSlots = createPhotoSlots({ maxPending: 2 });
+      const { app, gates, handled, closedAtGate } = gatedApp(photoSlots);
+      await listen(app);
+      const other = photoSlots.tryEnter(); // a second admitted post, so a double free would show
+
+      const first = send('a');
+      await vi.waitFor(() => expect(gates).toHaveLength(1));
+      first.req.destroy();
+      await vi.waitFor(() => expect(closedAtGate).toEqual(['a']));
+      expect(photoSlots.stats().pending).toBe(2);
+
+      gates[0].open(new Error('multer failed')); // as when parsing fails: the handler never runs
+      await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(1));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(photoSlots.stats().pending).toBe(1); // freed once, not twice
+      expect(handled).toEqual([]);
+      other();
+      expect(photoSlots.stats().pending).toBe(0);
+    });
+
+    it('a post that is answered normally frees its place once the response is over', async () => {
+      const photoSlots = createPhotoSlots({ maxPending: 1 });
+      const { app, gates } = gatedApp(photoSlots);
+      await listen(app);
+      const first = send('a');
+      await vi.waitFor(() => expect(gates).toHaveLength(1));
+      expect(photoSlots.stats().pending).toBe(1);
+      gates[0].open();
+      expect(await within(first.response)).toEqual({ status: 200, body: { ok: true } });
+      await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(0));
+    });
+  });
+
+  it('posts from different donors share one processing slot, in arrival order', async () => {
+    const photoSlots = createPhotoSlots({ maxActive: 1, maxPending: 6, queueTimeoutMs: 60_000 });
+    const { app } = build({ photoSlots });
+    const [a, b] = [await signIn(app), await signIn(app)];
+    let release;
+    holdProcessing = new Promise((resolve) => (release = resolve));
+
+    const first = post(app, a.token, { photos: [png(), png()] }).then((res) => res);
+    await vi.waitFor(() => expect(processing.active).toBe(1));
+    const second = post(app, b.token).then((res) => res);
+    await vi.waitFor(() => expect(photoSlots.stats()).toMatchObject({ pending: 2, queued: 1 }));
+    release();
+
+    const results = await Promise.all([first, second]);
+    expect(results.map((res) => res.status)).toEqual([201, 201]);
+    expect(processing.max).toBe(1); // never two photos decoding at once, across both donors
+    expect(storage.files.size).toBe(3);
+    expect(photoSlots.stats()).toMatchObject({ pending: 0, active: 0, queued: 0 });
+  });
+
+  describe('upload deadline', () => {
+    const DEADLINE = 300;
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const TIMED_OUT = { status: 400, body: { error: { code: 'UPLOAD_TIMEOUT' } } };
+    /** A post whose upload stalls: only the first 200 bytes of its body are ever sent. */
+    const stalledPost = (token, key = 'c1-stalled') => {
+      const body = multipart();
+      return rawPost(token, { send: body.subarray(0, 200), declaredLength: body.length, key });
+    };
+
+    it('is 120 s by default', () => {
+      expect(UPLOAD_DEADLINE_MS).toBe(120_000);
+    });
+
+    it('clears its timer once the body has arrived, or once the connection closes', () => {
+      vi.useFakeTimers();
+      try {
+        for (const stopBy of ['req end', 'res close']) {
+          const req = new EventEmitter();
+          const res = new EventEmitter();
+          const next = vi.fn();
+          uploadDeadline(1_000, logger)(req, res, next);
+          expect(next).toHaveBeenCalledTimes(1);
+          expect(vi.getTimerCount()).toBe(1);
+          if (stopBy === 'req end') req.emit('end');
+          else res.emit('close');
+          expect(vi.getTimerCount()).toBe(0);
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('stops feeding the upload parser at the deadline, so a late body cannot complete the post', async () => {
+      const req = new PassThrough(); // the request body
+      const parser = new PassThrough(); // stands in for multer's busboy, which `req` is piped into
+      const received = [];
+      let parserEnded = false;
+      parser.on('data', (chunk) => received.push(String(chunk)));
+      parser.on('end', () => (parserEnded = true));
+      const res = Object.assign(new EventEmitter(), {
+        headersSent: false,
+        set: vi.fn(),
+        status: vi.fn(() => res),
+        json: vi.fn(),
+      });
+      uploadDeadline(20, logger)(req, res, () => req.pipe(parser));
+      req.write('early');
+      await vi.waitFor(() => expect(received).toEqual(['early']));
+      await vi.waitFor(() => expect(res.status).toHaveBeenCalledWith(400));
+
+      // The rest of the body arrives after the 400, before the connection is closed.
+      req.end('late');
+      await sleep(50);
+      expect(received).toEqual(['early']);
+      expect(parserEnded).toBe(false); // multer never sees a complete body, so never succeeds
+    });
+
+    it('after a timeout the last step ends the work but passes nothing on (400 already sent)', () => {
+      const error = new Error('Request closed');
+      const next = vi.fn();
+      const timedOut = { uploadTimedOut: true, endAdmission: vi.fn() };
+      endAdmissionOnError(error, timedOut, {}, next);
+      expect(timedOut.endAdmission).toHaveBeenCalledTimes(1);
+      expect(next).not.toHaveBeenCalled();
+
+      const failed = { endAdmission: vi.fn() };
+      endAdmissionOnError(error, failed, {}, next);
+      expect(failed.endAdmission).toHaveBeenCalledTimes(1);
+      expect(next).toHaveBeenCalledWith(error);
+    });
+
+    it('an upload that runs past the deadline gets 400, is never processed and stores nothing', async () => {
+      const photoSlots = createPhotoSlots({ maxPending: 2 });
+      const { app } = build({ photoSlots, uploadDeadlineMs: DEADLINE });
+      const { token } = await signIn(app);
+      await listen(app);
+
+      const started = Date.now();
+      const { response } = stalledPost(token);
+      expect(await within(response)).toEqual(TIMED_OUT);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(DEADLINE - 20);
+      expect(processing.max).toBe(0);
+      await expectNothingStored();
+      expect(logger.error).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        { event: 'donation_upload_timeout', deadlineMs: DEADLINE },
+        'Donation photo upload timed out',
+      );
+    });
+
+    it('after a timeout the place is freed exactly once, and the next valid post succeeds', async () => {
+      const photoSlots = createPhotoSlots({ maxPending: 2 });
+      const { app } = build({ photoSlots, uploadDeadlineMs: DEADLINE });
+      const { token } = await signIn(app);
+      await listen(app);
+      const other = photoSlots.tryEnter(); // a second admitted post, so a double free would show
+
+      const { response } = stalledPost(token);
+      await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(2));
+      expect(await within(response)).toEqual(TIMED_OUT);
+      await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(1));
+      await sleep(DEADLINE);
+      expect(photoSlots.stats().pending).toBe(1); // freed once, not twice
+
+      // `other` still holds one of the two places: this post is admitted only because the
+      // timed-out post's place was freed.
+      const next = await within(rawPost(token, { key: 'c1-after-timeout' }).response);
+      expect(next.status).toBe(201);
+      expect(await Donation.countDocuments()).toBe(1);
+      other();
+      await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(0));
+    });
+
+    it('a slow upload that finishes within the deadline succeeds', async () => {
+      const photoSlots = createPhotoSlots({ maxPending: 1 });
+      const { app } = build({ photoSlots, uploadDeadlineMs: 1_000 });
+      const { token } = await signIn(app);
+      await listen(app);
+
+      // The body arrives in five pieces over ~400 ms, well inside the 1 s deadline.
+      const body = multipart();
+      const { req, response } = rawPost(token, {
+        send: body.subarray(0, 1),
+        declaredLength: body.length,
+      });
+      const step = Math.ceil(body.length / 4);
+      for (let at = 1; at < body.length; at += step) {
+        await sleep(100);
+        req.write(body.subarray(at, Math.min(at + step, body.length)));
+      }
+      req.end();
+      const res = await within(response);
+      expect(res.status).toBe(201);
+      expect(logger.warn).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(0));
+    });
+
+    it('covers only the upload: a slow step before admission and slow processing after it do not trip it', async () => {
+      const photoSlots = createPhotoSlots({ maxPending: 1 });
+      // Before admission: as `authenticate` or the upload limiter taking longer than the deadline.
+      const uploadLimiter = (req, res, next) => setTimeout(next, DEADLINE + 200);
+      const { app } = build({ photoSlots, uploadLimiter, uploadDeadlineMs: DEADLINE });
+      const { token } = await signIn(app);
+      await listen(app);
+      // After the upload: processing held for longer than the deadline.
+      let release;
+      holdProcessing = new Promise((resolve) => (release = resolve));
+
+      const { response } = rawPost(token); // the whole body is sent at once
+      await vi.waitFor(() => expect(processing.active).toBe(1));
+      await sleep(DEADLINE + 200);
+      release();
+      const res = await within(response);
+      expect(res.status).toBe(201);
+      expect(logger.warn).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(0));
+    });
+
+    it('a retry with the same Idempotency-Key after a timeout creates the listing once', async () => {
+      const photoSlots = createPhotoSlots({ maxPending: 1 });
+      const { app } = build({ photoSlots, uploadDeadlineMs: DEADLINE });
+      const { token } = await signIn(app);
+      await listen(app);
+      const key = 'c1-timeout-retry';
+      const auditsBefore = auditLog.length;
+
+      // The first attempt stalls and times out: nothing is recorded under its key.
+      expect(await within(stalledPost(token, key).response)).toEqual(TIMED_OUT);
+      await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(0));
+      await expectNothingStored();
+      expect(auditLog.length).toBe(auditsBefore);
+
+      // The retry sends the same request in full with the same key.
+      const retry = await within(rawPost(token, { key }).response);
+      expect(retry.status).toBe(201);
+      expect(retry.body.replayed).toBe(false);
+      expect(await Donation.countDocuments()).toBe(1);
+      expect(await Donation.countDocuments({ idempotencyKey: key })).toBe(1);
+      expect(storage.files.size).toBe(1); // one photo, stored once
+      expect(retry.body.donation.photos).toHaveLength(1);
+      const created = auditLog
+        .slice(auditsBefore)
+        .filter((entry) => entry.action === 'donation.created');
+      expect(created).toHaveLength(1);
+      expect(auditLog.length - auditsBefore).toBe(1); // no other audit entry either
+      expect(await AuditLog.countDocuments({ entity: 'donation' })).toBe(0); // test audit only
+
+      // A further retry replays the same listing; still one donation, one photo, one audit.
+      const again = await within(rawPost(token, { key }).response);
+      expect([again.status, again.body.replayed, again.body.donation.id]).toEqual([
+        200,
+        true,
+        retry.body.donation.id,
+      ]);
+      expect(await Donation.countDocuments()).toBe(1);
+      expect(storage.files.size).toBe(1);
+      expect(auditLog.length - auditsBefore).toBe(1);
+      await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(0));
+    });
+
+    it('a router built without a logger still times out safely', async () => {
+      const photoSlots = createPhotoSlots({ maxPending: 1 });
+      const { app } = build({ photoSlots, uploadDeadlineMs: DEADLINE, withRouterLogger: false });
+      const { token } = await signIn(app);
+      await listen(app);
+
+      expect(await within(stalledPost(token).response)).toEqual(TIMED_OUT);
+      await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(0));
+      expect(logger.warn).not.toHaveBeenCalled(); // the router's own no-op logger was used
+      await expectNothingStored();
+      expect((await within(rawPost(token, { key: 'c1-no-logger-after' }).response)).status).toBe(
+        201,
+      );
+    });
+
+    it('a client that disconnects during the upload frees its place once; the deadline then does nothing', async () => {
+      const photoSlots = createPhotoSlots({ maxPending: 2 });
+      const { app } = build({ photoSlots, uploadDeadlineMs: DEADLINE });
+      const { token } = await signIn(app);
+      await listen(app);
+      const other = photoSlots.tryEnter();
+
+      const { req } = stalledPost(token);
+      await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(2));
+      req.destroy(); // the client gives up before the deadline
+      await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(1));
+      await sleep(DEADLINE + 100); // past the deadline: its timer was cleared
+      expect(photoSlots.stats().pending).toBe(1);
+      expect(processing.max).toBe(0);
+      await expectNothingStored();
+      expect(logger.error).not.toHaveBeenCalled();
+      expect(logger.warn).not.toHaveBeenCalled(); // a disconnect is not a timeout
+      other();
+    });
+
+    it('a timeout closes only its own connection: another post on the same server completes', async () => {
+      const photoSlots = createPhotoSlots({ maxPending: 2 });
+      const { app } = build({ photoSlots, uploadDeadlineMs: DEADLINE });
+      const [a, b] = [await signIn(app), await signIn(app)];
+      await listen(app);
+      // The other post is held in processing until after the stalled one has timed out.
+      let release;
+      holdProcessing = new Promise((resolve) => (release = resolve));
+
+      const otherPost = rawPost(b.token, { key: 'c1-unrelated' });
+      await vi.waitFor(() => expect(processing.active).toBe(1));
+      const stalled = stalledPost(a.token);
+      expect(await within(stalled.response)).toEqual(TIMED_OUT);
+      release();
+      const res = await within(otherPost.response);
+      expect(res.status).toBe(201);
+      await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(0));
+    });
   });
 });

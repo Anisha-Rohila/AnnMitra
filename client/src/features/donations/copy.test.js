@@ -8,6 +8,7 @@ describe('Phase 4 messages', () => {
       'IMAGE_INVALID',
       'OUTSIDE_SERVICE_AREA',
       'STORAGE_UNAVAILABLE',
+      'UPLOAD_TIMEOUT',
       'ORGANIZATION_NOT_VERIFIED',
       DONATION_VALIDATION_CODES.MAX_HOURS_INVALID,
       DONATION_VALIDATION_CODES.CITATIONS_INVALID,
@@ -32,6 +33,7 @@ describe('Phase 4 messages', () => {
     expect(requestMessageFor('NETWORK_ERROR')).toBe(REQUEST_FAILED);
     expect(requestMessageFor(undefined)).toBe(REQUEST_FAILED);
     expect(requestMessageFor('DONATION_STATE_CONFLICT')).toMatch(/already been cancelled/);
+    expect(requestMessageFor('UPLOAD_TIMEOUT')).toMatch(/took too long to upload/);
     expect(messageFor(undefined)).toBeUndefined();
     expect(messageFor('SOMETHING_NEW')).toBe('Check this field.');
   });

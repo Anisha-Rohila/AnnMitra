@@ -108,6 +108,8 @@ export const CODE_MESSAGES = Object.freeze({
   IMAGE_INVALID: 'This photo could not be read. Try another photo.',
   OUTSIDE_SERVICE_AREA: 'This location is outside the area AnnMitra currently serves.',
   STORAGE_UNAVAILABLE: 'Photos cannot be saved or shown right now. Try again later.',
+  UPLOAD_TIMEOUT:
+    'Your photos took too long to upload. Please check your internet connection and try again.',
   ORGANIZATION_NOT_VERIFIED: 'Your organisation must be verified before you can post food.',
 });
 

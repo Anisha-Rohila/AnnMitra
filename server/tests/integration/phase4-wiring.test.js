@@ -1,6 +1,8 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { readFileSync } from 'node:fs';
+import http from 'node:http';
+import pino from 'pino';
 import sharp from 'sharp';
 import { clearDatabase, startTestDatabase } from '../helpers/db.js';
 import { signIn, api } from '../helpers/phase3.js';
@@ -9,6 +11,7 @@ import { createApp } from '../../src/app.js';
 import { AuditLog } from '../../src/modules/audit/auditLog.model.js';
 import { Donation } from '../../src/modules/donations/donation.model.js';
 import { createDonationDependencies } from '../../src/modules/donations/donationDependencies.js';
+import { UPLOAD_DEADLINE_MS } from '../../src/modules/donations/donation.routes.js';
 import { STORAGE_NAMESPACES } from '../../src/config/storage.js';
 
 // Prepared server.js wiring (PHASE-4-PLAN §40): the exact composition server.js would use.
@@ -57,16 +60,29 @@ function validData() {
 }
 
 describe('server.js donation wiring (prepared)', () => {
-  it('server.js passes exactly createDonationDependencies(config) as donations', () => {
+  it('server.js passes exactly createDonationDependencies(config) as donations, and closes its photo limits on shutdown', () => {
     const src = readFileSync(new URL('../../src/server.js', import.meta.url), 'utf8');
-    expect(src).toMatch(/donations: createDonationDependencies\(config\)/);
+    expect(src).toMatch(/const donations = createDonationDependencies\(config\);/);
+    expect(src).toMatch(/createApp\(\{[^}]*\n\s+donations,\n/);
+    // C1: new and waiting photo posts are refused before the server stops accepting connections.
+    expect(src.indexOf('donations.photoSlots.close();')).toBeGreaterThan(-1);
+    expect(src.indexOf('donations.photoSlots.close();')).toBeLessThan(
+      src.indexOf('closeGracefully({'),
+    );
   });
 
   it('uses the approved cut-off and a store separate from certificate documents', () => {
     const config = testConfig();
     const deps = createDonationDependencies(config);
     expect(deps.useByCutoff).toBe('start_of_day');
-    expect(Object.keys(deps).sort()).toEqual(['photoStore', 'processPhoto', 'useByCutoff']);
+    expect(Object.keys(deps).sort()).toEqual([
+      'photoSlots',
+      'photoStore',
+      'processPhoto',
+      'useByCutoff',
+    ]);
+    // C1: a fresh set of photo limits (PHOTO_SLOT_LIMITS), nothing admitted yet.
+    expect(deps.photoSlots.stats()).toEqual({ pending: 0, active: 0, queued: 0, closed: false });
     expect(STORAGE_NAMESPACES['donation-photos'].cloudinaryFolder).toBe('annmitra/donation-photos');
   });
 
@@ -92,6 +108,62 @@ describe('server.js donation wiring (prepared)', () => {
     expect(await Donation.countDocuments()).toBe(0);
     expect(await AuditLog.countDocuments({ entity: 'donation' })).toBe(0);
     expect(deps.photoStore.files.size).toBe(0);
+  });
+
+  it('passes its logger to the donation router: a real upload timeout logs exactly one warning', async () => {
+    const logger = pino({ level: 'silent' });
+    const warn = vi.spyOn(logger, 'warn');
+    const deps = createDonationDependencies(testConfig());
+    const app = createApp({ config: testConfig(), logger, donations: deps });
+    const { token } = await signIn(app);
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    // Shorten only the route's own 120 s upload deadline; every other timer runs as normal.
+    const realSetTimeout = globalThis.setTimeout;
+    const timers = vi
+      .spyOn(globalThis, 'setTimeout')
+      .mockImplementation((fn, ms, ...args) =>
+        realSetTimeout(fn, ms === UPLOAD_DEADLINE_MS ? 50 : ms, ...args),
+      );
+    try {
+      const response = new Promise((resolve) => {
+        const req = http.request({
+          host: '127.0.0.1',
+          port: server.address().port,
+          method: 'POST',
+          path: '/api/v1/donations',
+          agent: false,
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Idempotency-Key': 'wiring-timeout-key',
+            'Content-Type': 'multipart/form-data; boundary=wiring',
+            'Content-Length': 100_000, // only the first part ever arrives: the upload stalls
+          },
+        });
+        req.on('response', (res) => {
+          let text = '';
+          res.on('data', (chunk) => (text += chunk));
+          res.on('end', () => resolve({ status: res.statusCode, text }));
+        });
+        req.on('error', (error) => resolve({ error: error.code }));
+        req.write('--wiring\r\nContent-Disposition: form-data; name="data"\r\n\r\n{');
+      });
+      const res = await response;
+      expect(res.status).toBe(400);
+      expect(JSON.parse(res.text)).toEqual({ error: { code: 'UPLOAD_TIMEOUT' } });
+      expect(timers).toHaveBeenCalledWith(expect.any(Function), UPLOAD_DEADLINE_MS);
+      await vi.waitFor(() => expect(deps.photoSlots.stats().pending).toBe(0));
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        { event: 'donation_upload_timeout', deadlineMs: UPLOAD_DEADLINE_MS },
+        'Donation photo upload timed out',
+      );
+      expect(await Donation.countDocuments()).toBe(0);
+    } finally {
+      timers.mockRestore();
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 
   it('exposes no donation route without a token', async () => {

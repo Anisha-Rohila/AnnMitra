@@ -20,6 +20,7 @@ import { Organization } from '../organizations/organization.model.js';
 import { User } from '../users/user.model.js';
 import { toPoint } from '../verification/verification.schema.js';
 import { Donation } from './donation.model.js';
+import { PhotoSlotsBusyError, createPhotoSlots } from './photoSlots.js';
 import {
   MY_DONATIONS_PAGE_SIZE,
   canCancelDonation,
@@ -120,6 +121,7 @@ const auditView = (donation) => ({
  *   declarationVersions?: Record<string, string>,
  *   nodeEnv?: string,
  *   now?: () => Date,
+ *   photoSlots?: ReturnType<typeof createPhotoSlots>,
  *   logger: { error: Function },
  * }} deps
  */
@@ -133,6 +135,8 @@ export function createDonationService({
   declarationVersions,
   nodeEnv = process.env.NODE_ENV,
   now = () => new Date(),
+  // The process's one set of photo limits (C1); `app.js` passes the one the route also uses.
+  photoSlots = createPhotoSlots(),
   logger,
 }) {
   if (typeof audit !== 'function') throw new TypeError('An audit writer is required');
@@ -244,12 +248,27 @@ export function createDonationService({
     // Process every photo before storing any, so a bad photo stores nothing. One at a time:
     // `sharp.concurrency(1)` limits threads per image, not images in parallel, and decoding four
     // 24 MP photos together took ~3.8 × the memory (PHASE-4-PLAN §34).
-    const processed = [];
+    // A post's photos are processed together in one process-wide slot (C1), so only
+    // `maxActive` posts decode at once, whoever posts them; a busy server refuses with 503.
+    let processed;
     try {
-      for (const [i, photo] of photos.entries()) {
-        processed.push(await processPhoto({ buffer: photo.buffer, ...inspected[i] }));
-      }
+      processed = await photoSlots.run(async () => {
+        const out = [];
+        for (const [i, photo] of photos.entries()) {
+          // On shutdown, stop at the next photo rather than run past the forced exit (C1).
+          photoSlots.assertOpen();
+          out.push(await processPhoto({ buffer: photo.buffer, ...inspected[i] }));
+        }
+        return out;
+      });
     } catch (error) {
+      if (error instanceof PhotoSlotsBusyError) {
+        logger.error(
+          { event: 'donation_photo_slots_busy', reason: error.reason },
+          'Photo processing busy',
+        );
+        throw new AppError(503, API_ERROR_CODES.STORAGE_UNAVAILABLE);
+      }
       logger.error(
         { event: 'donation_photo_processing_failed', err: { name: error?.name } },
         'Photo processing failed',
@@ -260,6 +279,8 @@ export function createDonationService({
     const stored = [];
     try {
       for (const photo of processed) {
+        // On shutdown, stop here: the photos stored so far are removed below (C1).
+        photoSlots.assertOpen();
         const { key } = await photoStore.put({ buffer: photo.buffer, extension: photo.extension });
         stored.push({ key, photo });
       }

@@ -29,6 +29,7 @@ import { createFoodSafetyRuleService } from './modules/foodSafety/foodSafety.ser
 import { createFoodSafetyRouters } from './modules/foodSafety/foodSafety.routes.js';
 import { createDonationService } from './modules/donations/donation.service.js';
 import { createDonationRouter } from './modules/donations/donation.routes.js';
+import { createPhotoSlots } from './modules/donations/photoSlots.js';
 import { getSetting } from './modules/systemConfig/systemConfig.service.js';
 
 /** JSON body limit for `/api/v1` (PHASE-1 §5). */
@@ -100,6 +101,7 @@ export function createApp({
     authenticate,
     limiters,
     config,
+    logger,
     verification,
     organizations: createOrganizationService(),
     admin: createAdminService({ verification, emailSender: sender, config }),
@@ -110,13 +112,16 @@ export function createApp({
   // Donations are mounted only with a photo pipeline (sharp, private `donation-photos` storage)
   // and an owner-approved Use-by cut-off (ADR-0015 Q12). Without them the routes do not exist.
   if (donationDeps) {
-    // Only these three are taken from the caller: everything else (declaration versions, the
-    // clock, the audit writer) is fixed here, so no deployment can inject them.
-    const { photoStore, processPhoto, useByCutoff } = donationDeps;
+    // Only these four are taken from the caller: everything else (declaration versions, the
+    // clock, the audit writer) is fixed here, so no deployment can inject them. The service and
+    // the route share one set of photo limits (C1).
+    const { photoStore, processPhoto, useByCutoff, photoSlots = createPhotoSlots() } = donationDeps;
+    auth.photoSlots = photoSlots;
     auth.donations = createDonationService({
       photoStore,
       processPhoto,
       useByCutoff,
+      photoSlots,
       audit: recordAudit,
       activeRules: () => auth.foodSafetyRules.activeRules(),
       getPilot: async () => ({
@@ -213,6 +218,8 @@ function createApiV1Router(auth, mountApiV1) {
         authenticate: auth.authenticate,
         donations: auth.donations,
         uploadLimiter: auth.limiters.uploads,
+        photoSlots: auth.photoSlots,
+        logger: auth.logger,
       }),
     );
   }

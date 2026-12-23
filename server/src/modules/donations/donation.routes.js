@@ -11,6 +11,7 @@ import { authorize, requireVerifiedEmail } from '../../middlewares/authorize.js'
 import { AppError } from '../../utils/AppError.js';
 import { parseOrThrow } from '../foodSafety/validation.js';
 import { donationToJSON, parseIdempotencyKey } from './donation.domain.js';
+import { PhotoSlotsBusyError } from './photoSlots.js';
 import { PHOTO_LIMITS } from './photoValidation.js';
 
 /*
@@ -83,15 +84,129 @@ function parsePhotos(req, res, next) {
 }
 
 /**
+ * Admit a post before multer reads its body (C1), or refuse it with 503 and leave the body
+ * unread. The place is freed once both have happened: the response is over (sent, or the
+ * connection closed) and the post's work is over (the handler finished, or an error ended the
+ * request). Until both, the post may still hold uploaded photos in memory: multer may still be
+ * reading them, or the handler may not have started yet, even if the client has gone.
+ * `req.endAdmission` marks the work as over; the route calls it from the handler and from
+ * `endAdmissionOnError`. The place is freed once only (`tryEnter`'s `leave` is idempotent).
+ *
+ * A client can leave before this step runs, e.g. while `authenticate` awaits the database. Its
+ * response's `close` has then already fired and never fires again, so a place taken for it would
+ * never be freed (and multer would wait forever on the closed request). Such a post takes no
+ * place: it is refused like a busy one. `res.writableEnded` is no sign of this (it stays false),
+ * so the request, its socket and the response's own close state are checked. Nothing can close
+ * between this check and the listeners below: this step, `parsePhotos` and multer attach them in
+ * the same turn, and `close` is only ever emitted on a later one.
+ * @param {ReturnType<typeof import('./photoSlots.js').createPhotoSlots>} photoSlots
+ * @returns {import('express').RequestHandler}
+ */
+export function admitPost(photoSlots) {
+  return (req, res, next) => {
+    if (res.closed || req.destroyed || !req.socket || req.socket.destroyed) {
+      next(new AppError(503, API_ERROR_CODES.STORAGE_UNAVAILABLE));
+      return;
+    }
+    let leave;
+    try {
+      leave = photoSlots.tryEnter();
+    } catch (error) {
+      next(
+        error instanceof PhotoSlotsBusyError
+          ? new AppError(503, API_ERROR_CODES.STORAGE_UNAVAILABLE)
+          : error,
+      );
+      return;
+    }
+    let responseOver = false;
+    let workOver = false;
+    const settle = () => {
+      if (responseOver && workOver) leave();
+    };
+    res.once('close', () => {
+      responseOver = true;
+      settle();
+    });
+    req.endAdmission = () => {
+      workOver = true;
+      settle();
+    };
+    next();
+  };
+}
+
+/** How long an admitted post may take to upload its body (C1). Processing is not counted. */
+export const UPLOAD_DEADLINE_MS = 120_000;
+
+/**
+ * Give an admitted post `ms` to finish uploading its body, so a stalled upload cannot hold an
+ * admission place for the server's 300 s `requestTimeout`. The clock starts here, after
+ * authentication, the upload limiter and admission, and stops once the whole body has arrived;
+ * processing and storage are never cut off.
+ *
+ * On expiry the body stops flowing to multer, the post is answered 400 `UPLOAD_TIMEOUT` with
+ * `Connection: close`, and once that answer is written the request is destroyed. Multer, which
+ * can no longer finish normally, then sees the request close, drops what it
+ * buffered and passes an error on, which `endAdmissionOnError` turns into the end of the post's
+ * work; the connection's `close` ends its response, so the place is freed once. Only this
+ * request's own connection is closed. Each timeout is logged (no user or request details), so
+ * weak connections and deliberate stalls can be told apart from other upload failures.
+ * @param {number} ms
+ * @param {{ warn: Function }} logger
+ * @returns {import('express').RequestHandler}
+ */
+export function uploadDeadline(ms, logger) {
+  return (req, res, next) => {
+    const timer = setTimeout(() => {
+      if (req.complete || res.headersSent) return;
+      req.uploadTimedOut = true;
+      logger.warn(
+        { event: 'donation_upload_timeout', deadlineMs: ms },
+        'Donation photo upload timed out',
+      );
+      // Stop feeding multer now: body that arrives before the connection is closed below must
+      // not let it finish, or the post would be created after its 400.
+      req.unpipe();
+      res.set('Connection', 'close');
+      res.status(400).json({ error: { code: 'UPLOAD_TIMEOUT' } });
+      res.once('finish', () => req.destroy());
+    }, ms);
+    const stop = () => clearTimeout(timer);
+    req.once('end', stop);
+    res.once('close', stop);
+    next();
+  };
+}
+
+/**
+ * The route's last step: an error after admission (multer, an aborted upload, the handler)
+ * also ends the post's work. Passes the error on unchanged, unless the upload deadline has
+ * already answered the post (400) and closed its connection.
+ * @type {import('express').ErrorRequestHandler}
+ */
+export function endAdmissionOnError(error, req, res, next) {
+  req.endAdmission?.();
+  if (req.uploadTimedOut) return;
+  next(error);
+}
+
+/**
  * @param {{ authenticate: import('express').RequestHandler,
  *   donations: ReturnType<typeof import('./donation.service.js').createDonationService>,
  *   uploadLimiter?: import('express').RequestHandler,
+ *   photoSlots?: ReturnType<typeof import('./photoSlots.js').createPhotoSlots>,
+ *   uploadDeadlineMs?: number,
+ *   logger?: { warn: Function },
  *   now?: () => Date }} deps
  */
 export function createDonationRouter({
   authenticate,
   donations,
   uploadLimiter = (req, res, next) => next(),
+  photoSlots,
+  uploadDeadlineMs = UPLOAD_DEADLINE_MS,
+  logger = { warn() {} },
   now = () => new Date(),
 }) {
   const router = express.Router();
@@ -116,6 +231,8 @@ export function createDonationRouter({
       req.idempotencyKey = key;
       next();
     },
+    photoSlots ? admitPost(photoSlots) : [],
+    uploadDeadline(uploadDeadlineMs, logger),
     parsePhotos,
     async (req, res) => {
       const { donation, replayed } = await donations.create({
@@ -126,7 +243,9 @@ export function createDonationRouter({
         ip: req.ip,
       });
       send(res, replayed ? 200 : 201, { donation: donationToJSON(donation), replayed });
+      req.endAdmission?.();
     },
+    endAdmissionOnError,
   );
 
   router.get('/mine', authorize(ROLES.DONOR), async (req, res) => {
