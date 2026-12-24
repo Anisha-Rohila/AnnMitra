@@ -136,7 +136,9 @@ describe('patch 2: donation routes in app.js', () => {
     [
       'Best Before only, no Use-by date',
       { packaged: { useBy: undefined, bestBefore: istDate(5) } },
-      'items.0.packaged.useBy:USE_BY_DATE_REQUIRED',
+      // Posting is closed, so the post is refused before its body is read (PHASE-4 §6); the
+      // Use-by rule itself is tested with posting open in donations.test.js.
+      'declaration.version:DECLARATION_VERSION_INVALID',
     ],
   ])(
     'refuses %s through app.js with an exact code, storing nothing',

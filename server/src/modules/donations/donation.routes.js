@@ -111,10 +111,16 @@ function parsePhotos(req, res, next) {
  * so the request, its socket and the response's own close state are checked. Nothing can close
  * between this check and the listeners below: this step, `parsePhotos` and multer attach them in
  * the same turn, and `close` is only ever emitted on a later one.
+ *
+ * The place is counted for `req.auth.userId`, so this must run after `authenticate`; without it
+ * `tryEnter` throws and the post fails as a server error, never admitted uncounted. A donor who
+ * already has `maxPendingPerUser` posts in progress is refused with 429 `RATE_LIMITED` (their
+ * own posts are the cause); a full server or shutdown is still 503 `STORAGE_UNAVAILABLE`.
  * @param {ReturnType<typeof import('./photoSlots.js').createPhotoSlots>} photoSlots
+ * @param {{ warn: Function }} [logger]
  * @returns {import('express').RequestHandler}
  */
-export function admitPost(photoSlots) {
+export function admitPost(photoSlots, logger = { warn() {} }) {
   return (req, res, next) => {
     if (res.closed || req.destroyed || !req.socket || req.socket.destroyed) {
       next(new AppError(503, API_ERROR_CODES.STORAGE_UNAVAILABLE));
@@ -122,8 +128,20 @@ export function admitPost(photoSlots) {
     }
     let leave;
     try {
-      leave = photoSlots.tryEnter();
+      leave = photoSlots.tryEnter(req.auth?.userId);
     } catch (error) {
+      if (error instanceof PhotoSlotsBusyError && error.reason === 'too_many_posts_for_user') {
+        // No user or request details: only that the per-donor limit refused a post.
+        logger.warn(
+          { event: 'donation_upload_per_user_limit' },
+          'Donation photo post refused: the donor already has posts in progress',
+        );
+        // At most this long, the upload deadline, before one of the donor's places is freed;
+        // usually sooner (PHASE-4 §6).
+        res.set('Retry-After', String(UPLOAD_DEADLINE_MS / 1000));
+        next(new AppError(429, AUTH_ERROR_CODES.RATE_LIMITED));
+        return;
+      }
       next(
         error instanceof PhotoSlotsBusyError
           ? new AppError(503, API_ERROR_CODES.STORAGE_UNAVAILABLE)
@@ -243,7 +261,16 @@ export function createDonationRouter({
       req.idempotencyKey = key;
       next();
     },
-    photoSlots ? admitPost(photoSlots) : [],
+    // Before admission and the body: an ineligible donor, or a new listing while posting is
+    // closed, is refused without taking a place (PHASE-4 §6).
+    async (req, res, next) => {
+      await donations.assertCanPost({
+        userId: req.auth.userId,
+        idempotencyKey: req.idempotencyKey,
+      });
+      next();
+    },
+    photoSlots ? admitPost(photoSlots, logger) : [],
     uploadDeadline(uploadDeadlineMs, logger),
     parsePhotos,
     async (req, res) => {

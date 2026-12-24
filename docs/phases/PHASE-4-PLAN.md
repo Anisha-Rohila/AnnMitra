@@ -1841,3 +1841,128 @@ are not fixed by it. Not run: Node 22 and CI on ubuntu, live Cloudinary, real de
 **Open choice (owner).** The 120 s deadline needs a sustained upload of about 1.4 Mbit/s for
 four 5 MB photos, so donors on weak connections may time out. Resizing photos in the browser
 before upload would reduce this; it is not planned.
+
+## 43. PR #2 review fixes and merge (2026-12-23)
+
+The final code review of PR #2 (`phase-4` → `main`) reported three findings. Two were fixed and
+one is open, awaiting an owner decision. No acceptance criterion (PHASE-4 §12) changes, and no
+owner, legal or food-safety decision is made or implied.
+
+| Commit    | Change                                                                                                                                                                                                                                                                                                                                                       |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `33148d2` | **Countdown timing (review finding 1, high).** On My listings the countdown paired each new `serverTime` with the time the card first appeared, so after a reload, or for cached data, it could show more time left than there was. `fetchMyDonations` now returns `receivedAt` with each response, and `DonationList` passes it to every card (PHASE-4 §6). |
+| `33148d2` | **Listing size (review finding 3, medium).** multer's 16 KiB `fieldSize` refused valid large listings with a bare `VALIDATION_ERROR`. The limit is now `DONATION_LIMITS.dataMaxBytes` (40 KiB), computed from the schema's largest valid listing, and an oversized `data` part gets `DATA_TOO_LARGE` on `data` (PHASE-4 §6).                                 |
+| `192b1d6` | **Client test workers.** `client/vite.config.js` sets `maxWorkers: 2` to reduce the memory pressure behind the intermittent client timeouts (release-readiness report §14.1, §15).                                                                                                                                                                           |
+
+**Tests added** (all failed before the fix): `donationsApi.test.js` (each load gets its own
+`receivedAt`), `donationList.test.jsx` (cached data never shows extra time),
+`myDonations.routing.test.jsx` (correct countdown after a reload); `donations-schemas.test.js`
+(largest valid listing fits in ASCII, Devanagari and escaped text; limit is the computed maximum
+rounded up; one character over any maximum is refused); `donations.test.js` (a 20-item Hindi
+listing over 16 KiB is accepted, a `data` part over the limit gets `DATA_TOO_LARGE` and stores
+nothing, a part exactly at the limit is read).
+
+**Open: review finding 2 (medium, security).** One donor can hold all 6 posting places for up to
+120 s (PHASE-4 §14). A per-user cap on posts in progress, a minimum upload rate or a shorter
+deadline was considered and deliberately not implemented; this needs an owner decision **before
+any pilot**. The 120 s deadline and its assumption (§42) are unchanged.
+
+**Verification at `192b1d6`** (2026-12-23; Windows, Node 26.15.1; local): `npm run check`
+passed (Prettier, ESLint, shared 325, server 1009, client 406, build). Before the commit, at the
+same content: real `sharp` 10 and Playwright 7 passed. Standalone client runs with
+`maxWorkers: 2`: 405 of 406 (one 5 s timeout) and 406 of 406. GitHub CI on `192b1d6`: "Format,
+lint, test, build" and "End-to-end (Playwright)" both succeeded.
+
+**Merge.** PR #2 was merged into `main` on 2026-12-23 as `52ec360` (parents `7d33f69` and
+`192b1d6`; its tree is identical to `192b1d6`'s). Merging enables nothing: every post is still
+refused until a declaration version and a rule are approved.
+
+**Rollback.** `git revert 192b1d6` and `git revert 33148d2`; no data migration is involved.
+
+## 44. Finding 2 mitigation: per-donor posting limit (2026-12-23)
+
+Owner decisions for PR #2 review finding 2 (one donor could hold all 6 posting places): at most
+**2 posts in progress per donor**, refused with **429 `RATE_LIMITED`**, as a fixed default in
+`PHOTO_SLOT_LIMITS` (no environment variable). The overall limit of 6 and the 120 s upload
+deadline are unchanged. Finding 2 is **mitigated, not resolved**: several accounts can still fill
+the places (PHASE-4 §14). No food-safety, legal or declaration decision is made or implied, and
+posting stays refused.
+
+**What changed.**
+
+| File                                              | Change                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/src/modules/donations/photoSlots.js`      | `maxPendingPerUser` (default 2, validated) and a per-donor `Map`. `tryEnter(userId)` requires the donor's id, then checks shutdown, the overall limit and the donor's limit in that order, in one synchronous step, and counts both only if all pass. `leave()` frees both once and drops a donor with none left. New reason `too_many_posts_for_user`; `pendingByUser()` snapshot for tests. |
+| `server/src/modules/donations/donation.routes.js` | `admitPost(photoSlots, logger)` passes `req.auth.userId`; a missing id makes `tryEnter` throw, so the post fails as a server error and is never admitted uncounted. The per-donor refusal is 429 `RATE_LIMITED`, logged as `donation_upload_per_user_limit` with no user or request details; shutdown and a full server stay 503 `STORAGE_UNAVAILABLE`.                                       |
+
+No database model, index or migration is involved: the counts live in the API process's memory,
+like the overall limit (one API instance, ARCHITECTURE.md). Atomicity comes from the check and
+both updates running in one synchronous step of Node's single thread.
+
+**Tests.** Unit (`photoSlots.test.js`, +11): defaults; invalid `maxPendingPerUser`; a third post
+from one donor refused while others are admitted; three donors needed to fill six; check order
+(shutdown, overall, donor); `leave` frees both counts once and drops empty entries; a missing or
+invalid donor id is refused and counts nothing. Integration (`donations.test.js`, +7): a third
+post gets 429 before its body is read, nothing is stored, one log entry without user details, and
+another donor still posts; five posts from one donor at once admit exactly 2; the overall 503
+still applies when three donors hold two each; the donor's place is freed after success,
+processing failure, multer rejection, abort and upload timeout; a retry with the same
+`Idempotency-Key` is refused at the cap and replayed once free; shutdown gives 503, not 429; a
+post without an authenticated donor fails and is never counted. Wiring (`phase4-wiring.test.js`,
++1): the default limit and the logger reach the route through `createApp`. Existing tests now pass
+a donor id to `tryEnter`. Mutation checks: removing the per-donor check fails 6 of the new tests;
+a `leave` that never frees the donor's count fails 12.
+
+**Verification** (2026-12-23; Windows, Node 26.15.1; local): `npm run check` passed: Prettier,
+ESLint, shared 325, server 1028 (was 1009), client 406, build. CI has not run on this change.
+The follow-up commit `a73e348` added `Retry-After: 120` to the per-donor 429 (PHASE-4 §6) and
+one test, so server 1029; that commit was verified with the same `npm run check`.
+
+**Rollback.** Revert the commit; no data migration is involved.
+
+## 45. Eligibility checked before admission (2026-12-24)
+
+Read-only review of upload risks found that, with posting closed, any verified donor could still
+hold upload places: admission and the upload came before the checks that refuse every post, so
+three accounts could keep all 6 places full. Owner decisions: refuse such posts before admission;
+reuse the existing 400 `DECLARATION_VERSION_INVALID` (no new error); keep replay of a completed
+listing after posting closes for an eligible donor whose key and fingerprint match; an ineligible
+donor cannot replay; accept the resulting order of responses (403 before 503, the declaration
+error before body and schema checks while closed, a database failure as 500 before the upload).
+Posting stays closed; the limits (2 per donor, 6 overall, 120 s) are unchanged.
+
+**What changed.**
+
+| File                                               | Change                                                                                                                                                                                                                                                         |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/src/modules/donations/donation.service.js` | New `assertCanPost({ userId, idempotencyKey })`: `assertEligible` (the rule `create` uses), then, only while no declaration version is current, `Donation.exists({ donor, idempotencyKey })`; without such a listing it throws the existing declaration error. |
+| `server/src/modules/donations/donation.routes.js`  | One async step after the `Idempotency-Key` check and before `admitPost`, calling `assertCanPost`.                                                                                                                                                              |
+
+`create` is unchanged: it still re-checks eligibility after the body, then compares fingerprints
+(replay or 409), then validates; the unique index still settles same-key races. Extra queries
+before admission: the user by `_id`, the organisation for donors linked to one, and, only while
+posting is closed and a key is sent, one lookup on the `(donor, idempotencyKey)` unique index.
+Whether posting is open is fixed for the process (the declaration map is a code constant), so the
+check cannot race with it. No model, index or migration change.
+
+**Tests.** `donations.test.js` (+7), five of them with every place held by other donors, so a post that
+reached admission would get 503: with posting closed, no key and an unused key (also another
+donor's key) get the declaration error before the body is sent in full; after posting closes, an
+eligible donor's same retry replays (200, same listing), a changed one gets 409 and a new key the
+declaration error, and the retry of an existing listing is still admitted; a donor whose
+organisation is not verified gets 403 when every place is taken; an unverified or suspended donor
+cannot replay; eligibility is re-checked after the body; a database failure gives 500 with no
+place taken. Three existing tests went through the real app (posting closed) to the upload:
+`phase4-wiring.test.js`'s timeout and per-donor tests now store a listing for the key first, so
+they still reach admission, and expect that one listing; `phase4-patch2.test.js`'s "Best Before
+only" row now gets the declaration error before the body is read (the Use-by rule is still tested
+with posting open in `donations.test.js`). Mutation check: running the step after admission fails
+5 of the 7 new tests.
+
+**Verification** (2026-12-24; Windows, Node 26.15.1; local): Prettier and ESLint passed; shared
+325; server 1036 (was 1029); client 406; build passed. A single `npm run check` run was stopped
+for low memory during the server tests, so its steps were run one at a time; the first client run
+had one routing test time out waiting for the sign-in page (6/6 when re-run alone; the full client
+suite then passed, 406). CI has not run on this change.
+
+**Rollback.** Revert the commit; no data migration is involved.

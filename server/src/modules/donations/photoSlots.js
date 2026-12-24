@@ -6,8 +6,9 @@
  * multer reads it. Two limits keep that bounded, whoever is posting:
  *
  * - `tryEnter` admits at most `maxPending` posts in progress (uploading, waiting or
- *   processing). The route calls it before multer reads the body, so a refused post holds no
- *   upload in memory.
+ *   processing), and at most `maxPendingPerUser` of them from one donor, so one account cannot
+ *   hold every place (PHASE-4 §6, Finding 2). The route calls it before multer reads the body, so
+ *   a refused post holds no upload in memory.
  * - `run` lets `maxActive` posts process their photos at a time. A post waits at most
  *   `queueTimeoutMs` for its turn, then is refused.
  *
@@ -28,15 +29,17 @@
 export const PHOTO_SLOT_LIMITS = Object.freeze({
   maxActive: 1,
   maxPending: 6,
+  maxPendingPerUser: 2,
   queueTimeoutMs: 15_000,
 });
 
 /**
- * A post refused because the server is busy or shutting down. `reason` is `too_many_posts`,
- * `queue_timeout` or `shutting_down`.
+ * A post refused because the server is busy or shutting down. `reason` is `too_many_posts`
+ * (every place is taken), `too_many_posts_for_user` (this donor already has
+ * `maxPendingPerUser` posts in progress), `queue_timeout` or `shutting_down`.
  */
 export class PhotoSlotsBusyError extends Error {
-  /** @param {'too_many_posts' | 'queue_timeout' | 'shutting_down'} reason */
+  /** @param {'too_many_posts' | 'too_many_posts_for_user' | 'queue_timeout' | 'shutting_down'} reason */
   constructor(reason) {
     super(`Photo processing is busy: ${reason}`);
     this.name = 'PhotoSlotsBusyError';
@@ -45,16 +48,21 @@ export class PhotoSlotsBusyError extends Error {
 }
 
 /**
- * @param {{ maxActive?: number, maxPending?: number, queueTimeoutMs?: number }} [limits]
+ * @param {{ maxActive?: number, maxPending?: number, maxPendingPerUser?: number,
+ *   queueTimeoutMs?: number }} [limits]
  */
 export function createPhotoSlots({
   maxActive = PHOTO_SLOT_LIMITS.maxActive,
   maxPending = PHOTO_SLOT_LIMITS.maxPending,
+  maxPendingPerUser = PHOTO_SLOT_LIMITS.maxPendingPerUser,
   queueTimeoutMs = PHOTO_SLOT_LIMITS.queueTimeoutMs,
 } = {}) {
   if (!Number.isInteger(maxActive) || maxActive < 1) throw new TypeError('maxActive must be ≥ 1');
   if (!Number.isInteger(maxPending) || maxPending < 1) {
     throw new TypeError('maxPending must be ≥ 1');
+  }
+  if (!Number.isInteger(maxPendingPerUser) || maxPendingPerUser < 1) {
+    throw new TypeError('maxPendingPerUser must be ≥ 1');
   }
   if (!Number.isInteger(queueTimeoutMs) || queueTimeoutMs < 1) {
     throw new TypeError('queueTimeoutMs must be ≥ 1');
@@ -63,23 +71,39 @@ export function createPhotoSlots({
   let closed = false;
   let pending = 0;
   let active = 0;
+  /** Posts in progress per donor; a donor with none has no entry. @type {Map<string, number>} */
+  const pendingByUser = new Map();
   /** @type {Array<{ resolve: () => void, reject: (error: Error) => void, timer: ReturnType<typeof setTimeout> }>} */
   const waiting = [];
 
   /**
-   * Admit one post, or throw `PhotoSlotsBusyError`. Returns `leave`, to call once the post no
-   * longer holds memory; calling it again does nothing.
+   * Admit one post by `userId`, or throw `PhotoSlotsBusyError`. Returns `leave`, to call once
+   * the post no longer holds memory; calling it again does nothing.
+   *
+   * The checks and both counts change in one synchronous step, so posts arriving together can
+   * never take more places than either limit allows. Nothing is counted for a refused post.
+   * @param {string} userId the authenticated donor (`req.auth.userId`); required, as a post
+   *   counted for nobody would escape the per-donor limit
    * @returns {() => void}
    */
-  function tryEnter() {
+  function tryEnter(userId) {
+    if (typeof userId !== 'string' || userId === '') {
+      throw new TypeError("tryEnter needs the donor's user id");
+    }
     if (closed) throw new PhotoSlotsBusyError('shutting_down');
     if (pending >= maxPending) throw new PhotoSlotsBusyError('too_many_posts');
+    const held = pendingByUser.get(userId) ?? 0;
+    if (held >= maxPendingPerUser) throw new PhotoSlotsBusyError('too_many_posts_for_user');
     pending += 1;
+    pendingByUser.set(userId, held + 1);
     let left = false;
     return () => {
       if (left) return;
       left = true;
       pending -= 1;
+      const remaining = pendingByUser.get(userId) - 1;
+      if (remaining === 0) pendingByUser.delete(userId);
+      else pendingByUser.set(userId, remaining);
     };
   }
 
@@ -149,5 +173,7 @@ export function createPhotoSlots({
       }
     },
     stats: () => ({ pending, active, queued: waiting.length, closed }),
+    /** Posts in progress per donor, as a snapshot; donors with none are absent. */
+    pendingByUser: () => Object.fromEntries(pendingByUser),
   };
 }

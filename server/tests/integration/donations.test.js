@@ -26,6 +26,7 @@ import {
   uploadDeadline,
 } from '../../src/modules/donations/donation.routes.js';
 import { createPhotoSlots } from '../../src/modules/donations/photoSlots.js';
+import { createRateLimiters } from '../../src/middlewares/rateLimits.js';
 import { createExpireOne } from '../../src/modules/donations/expireOne.js';
 import { createExpiryRunner } from '../../src/modules/donations/expiryRunner.js';
 import { findOrphanPhotos } from '../../src/modules/donations/orphanPhotos.js';
@@ -1660,7 +1661,8 @@ describe('process-wide photo limits (C1)', () => {
 
   /**
    * A POST over a raw connection: `send` is written at once; with `declaredLength` larger than
-   * `send`, the rest of the body never arrives (an upload still in progress).
+   * `send`, the rest of the body never arrives (an upload still in progress). `headers` resolves
+   * to the response headers; `response` keeps its `{ status, body }` shape.
    */
   function rawPost(
     token,
@@ -1679,8 +1681,11 @@ describe('process-wide photo limits (C1)', () => {
         'Content-Length': declaredLength,
       },
     });
+    let gotHeaders;
+    const headers = new Promise((resolve) => (gotHeaders = resolve));
     const response = new Promise((resolve) => {
       req.on('response', (res) => {
+        gotHeaders(res.headers);
         let text = '';
         res.on('data', (chunk) => (text += chunk));
         res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(text || '{}') }));
@@ -1689,7 +1694,7 @@ describe('process-wide photo limits (C1)', () => {
     });
     req.write(send);
     if (declaredLength === send.length) req.end();
-    return { req, response };
+    return { req, response, headers };
   }
   const within = (promise, ms = 3_000) =>
     Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve('timed out'), ms))]);
@@ -1707,7 +1712,7 @@ describe('process-wide photo limits (C1)', () => {
     const { app } = build({ photoSlots });
     const { token } = await signIn(app);
     await listen(app);
-    const other = photoSlots.tryEnter(); // another donor's post in progress
+    const other = photoSlots.tryEnter('another-donor'); // another donor's post in progress
 
     // Only the first 100 bytes of a 20 MiB body are ever sent: a reply proves nothing waited for it.
     const { req, response } = rawPost(token, {
@@ -1947,6 +1952,11 @@ describe('process-wide photo limits (C1)', () => {
       const app = express();
       app.post(
         '/post/:id',
+        // As `authenticate` would: each id is its own donor unless `X-Test-User` says otherwise.
+        (req, res, next) => {
+          req.auth = { userId: req.get('X-Test-User') ?? `donor-${req.params.id}` };
+          next();
+        },
         admitPost(photoSlots),
         (req, res, next) => {
           res.once('close', () => closedAtGate.push(req.params.id));
@@ -2039,7 +2049,7 @@ describe('process-wide photo limits (C1)', () => {
       const photoSlots = createPhotoSlots({ maxPending: 2 });
       const { app, gates, handled, closedAtGate } = gatedApp(photoSlots);
       await listen(app);
-      const other = photoSlots.tryEnter(); // a second admitted post, so a double free would show
+      const other = photoSlots.tryEnter('another-donor'); // a second admitted post, so a double free would show
 
       const first = send('a');
       await vi.waitFor(() => expect(gates).toHaveLength(1));
@@ -2066,6 +2076,437 @@ describe('process-wide photo limits (C1)', () => {
       gates[0].open();
       expect(await within(first.response)).toEqual({ status: 200, body: { ok: true } });
       await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(0));
+    });
+  });
+
+  describe('per-donor limit (Finding 2)', () => {
+    const STALL = 20 * 1024 * 1024; // declared body size; only the first 100 bytes are sent
+    /** A post from `token` whose upload stays in progress until `req.destroy()`. */
+    const stalled = (token, key) =>
+      rawPost(token, { send: multipart().subarray(0, 100), declaredLength: STALL, key });
+    const perUserWarnings = () =>
+      logger.warn.mock.calls.filter(([entry]) => entry?.event === 'donation_upload_per_user_limit');
+    const RATE_LIMITED = { status: 429, body: { error: { code: 'RATE_LIMITED' } } };
+    const BUSY = { status: 503, body: { error: { code: 'STORAGE_UNAVAILABLE' } } };
+
+    it('refuses a third post from a donor with two uploading, with 429 before reading its body', async () => {
+      const photoSlots = createPhotoSlots(); // the defaults: 6 places, 2 per donor
+      const { app } = build({ photoSlots });
+      const [a, b] = [await signIn(app), await signIn(app)];
+      const aId = String(a.user._id);
+      await listen(app);
+      const warningsBefore = perUserWarnings().length;
+
+      const uploading = [stalled(a.token, 'uh-key-a-1'), stalled(a.token, 'uh-key-a-2')];
+      await vi.waitFor(() => expect(photoSlots.pendingByUser()).toEqual({ [aId]: 2 }));
+      const third = stalled(a.token, 'uh-key-a-3');
+      const refused = await within(third.response);
+      third.req.destroy();
+      expect(refused).toEqual(RATE_LIMITED);
+      // The longest a donor's place is held (the upload deadline), not a promised wait.
+      expect((await third.headers)['retry-after']).toBe('120');
+      expect(photoSlots.stats().pending).toBe(2); // the refused post took no place
+      expect(processing.max).toBe(0);
+      await expectNothingStored();
+      // Logged as its own event, with no user or request details.
+      const warnings = perUserWarnings().slice(warningsBefore);
+      expect(warnings).toHaveLength(1);
+      expect(Object.keys(warnings[0][0])).toEqual(['event']);
+      expect(JSON.stringify(warnings[0])).not.toContain(aId);
+
+      // Another donor is not affected by donor a's posts.
+      expect((await post(app, b.token, { key: 'uh-key-b-1' })).status).toBe(201);
+
+      uploading.forEach(({ req }) => req.destroy()); // donor a's uploads are abandoned
+      await vi.waitFor(() => expect(photoSlots.pendingByUser()).toEqual({}));
+      expect(photoSlots.stats().pending).toBe(0);
+      expect((await post(app, a.token, { key: 'uh-key-a-after' })).status).toBe(201);
+    });
+
+    it('posts from one donor arriving together: exactly 2 are admitted, the rest get 429', async () => {
+      const photoSlots = createPhotoSlots();
+      const { app } = build({ photoSlots });
+      const a = await signIn(app);
+      await listen(app);
+
+      const burst = Array.from({ length: 5 }, (_, i) => stalled(a.token, `uh-burst-${i}`));
+      const results = await Promise.all(burst.map(({ response }) => within(response, 1_500)));
+      expect(results.filter((r) => r.status === 429)).toEqual(Array(3).fill(RATE_LIMITED));
+      const refusedHeaders = await Promise.all(
+        burst.filter((_, i) => results[i].status === 429).map(({ headers }) => headers),
+      );
+      expect(refusedHeaders.map((h) => h['retry-after'])).toEqual(['120', '120', '120']);
+      expect(results.filter((r) => r === 'timed out')).toHaveLength(2); // still uploading
+      expect(photoSlots.pendingByUser()).toEqual({ [String(a.user._id)]: 2 });
+      expect(photoSlots.stats().pending).toBe(2);
+
+      burst.forEach(({ req }) => req.destroy());
+      await vi.waitFor(() => expect(photoSlots.pendingByUser()).toEqual({}));
+      expect(photoSlots.stats()).toMatchObject({ pending: 0, active: 0, queued: 0 });
+    });
+
+    it('keeps the overall limit of six: a fourth donor is refused with 503 when three hold two each', async () => {
+      const photoSlots = createPhotoSlots();
+      const { app } = build({ photoSlots });
+      const d = await signIn(app);
+      await listen(app);
+      const held = ['x', 'x', 'y', 'y', 'z', 'z'].map((donor) => photoSlots.tryEnter(donor));
+
+      const fourth = stalled(d.token, 'uh-key-full');
+      const res = await within(fourth.response);
+      fourth.req.destroy();
+      expect(res).toEqual(BUSY);
+      expect((await fourth.headers)['retry-after']).toBeUndefined();
+      expect(photoSlots.pendingByUser()).toEqual({ x: 2, y: 2, z: 2 });
+      await expectNothingStored();
+
+      held.forEach((leave) => leave());
+      expect((await post(app, d.token, { key: 'uh-key-after-full' })).status).toBe(201);
+      expect(photoSlots.pendingByUser()).toEqual({});
+    });
+
+    it("frees the donor's place after success, a processing failure, a rejected upload, an abort and a timeout", async () => {
+      // One place per donor here, so a place not given back would refuse the next post with 429.
+      const photoSlots = createPhotoSlots({ maxPendingPerUser: 1 });
+      const { app } = build({ photoSlots, uploadDeadlineMs: 300 });
+      const a = await signIn(app);
+      await listen(app);
+      const freed = () => vi.waitFor(() => expect(photoSlots.pendingByUser()).toEqual({}));
+
+      expect((await post(app, a.token, { key: 'uh-key-ok' })).status).toBe(201); // success
+      await freed();
+      fail.process = true;
+      expect((await post(app, a.token, { key: 'uh-key-fail' })).status).toBe(400); // processing fails
+      fail.process = false;
+      await freed();
+      const tooMany = await post(app, a.token, {
+        key: 'uh-key-multer',
+        photos: Array(5).fill(png()),
+      });
+      expect(tooMany.body.error.code).toBe('PHOTO_LIMIT'); // refused by multer
+      await freed();
+      const aborted = stalled(a.token, 'uh-key-abort');
+      await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(1));
+      aborted.req.destroy(); // the client gives up mid-upload
+      await freed();
+      const slow = stalled(a.token, 'uh-key-timeout');
+      expect(await within(slow.response)).toEqual({
+        status: 400,
+        body: { error: { code: 'UPLOAD_TIMEOUT' } },
+      });
+      await freed();
+
+      expect((await post(app, a.token, { key: 'uh-key-last' })).status).toBe(201);
+      await freed();
+      expect(photoSlots.stats()).toMatchObject({ pending: 0, active: 0, queued: 0 });
+    });
+
+    it('a retry with the same Idempotency-Key is a post too: refused at the cap, replayed once free', async () => {
+      const photoSlots = createPhotoSlots();
+      const { app } = build({ photoSlots });
+      const a = await signIn(app);
+      await listen(app);
+      const first = await post(app, a.token, { key: 'uh-key-retry' });
+      expect(first.status).toBe(201);
+
+      const uploading = [stalled(a.token, 'uh-key-r-1'), stalled(a.token, 'uh-key-r-2')];
+      await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(2));
+      const atCap = await post(app, a.token, { key: 'uh-key-retry' });
+      expect([atCap.status, atCap.body.error.code]).toEqual([429, 'RATE_LIMITED']);
+
+      uploading.forEach(({ req }) => req.destroy());
+      await vi.waitFor(() => expect(photoSlots.pendingByUser()).toEqual({}));
+      const replay = await post(app, a.token, { key: 'uh-key-retry' });
+      expect([replay.status, replay.body.replayed, replay.body.donation.id]).toEqual([
+        200,
+        true,
+        first.body.donation.id,
+      ]);
+      expect(await Donation.countDocuments()).toBe(1);
+      expect(photoSlots.pendingByUser()).toEqual({});
+    });
+
+    it('during shutdown a donor at the cap is refused with 503, not 429', async () => {
+      const photoSlots = createPhotoSlots();
+      const { app } = build({ photoSlots });
+      const a = await signIn(app);
+      await listen(app);
+      const aId = String(a.user._id);
+      const held = [photoSlots.tryEnter(aId), photoSlots.tryEnter(aId)];
+      photoSlots.close();
+
+      const atShutdown = stalled(a.token, 'uh-key-shutdown');
+      const res = await within(atShutdown.response);
+      expect(res).toEqual(BUSY);
+      expect((await atShutdown.headers)['retry-after']).toBeUndefined();
+      held.forEach((leave) => leave());
+      expect(photoSlots.pendingByUser()).toEqual({});
+    });
+
+    it('leaves the upload rate limiter as it was: its own 429 and headers, not the donor limit', async () => {
+      const photoSlots = createPhotoSlots();
+      const limiters = createRateLimiters({
+        windowMinutes: 15,
+        loginPerAccount: 10,
+        authPerIp: 100,
+        emailActionsPerAccount: 10,
+        changePasswordPerUser: 10,
+        apiPerIp: 1000,
+        uploadsPerUser: 1,
+      });
+      const { app } = build({ photoSlots, uploadLimiter: limiters.uploads });
+      const a = await signIn(app);
+      expect((await post(app, a.token, { key: 'uh-key-limit-1' })).status).toBe(201);
+      const limited = await post(app, a.token, { key: 'uh-key-limit-2' });
+      expect([limited.status, limited.body]).toEqual([429, { error: { code: 'RATE_LIMITED' } }]);
+      // express-rate-limit's draft-7 headers: Retry-After is the window, never the donor's 120 s.
+      expect(limited.headers.ratelimit).toMatch(/limit=1, remaining=0/);
+      expect(Number(limited.headers['retry-after'])).toBeGreaterThan(120);
+      expect(photoSlots.pendingByUser()).toEqual({}); // refused before admission
+    });
+
+    it('a post that reaches admission without an authenticated donor fails and is never counted', async () => {
+      const photoSlots = createPhotoSlots();
+      const app = express();
+      app.post('/no-auth', admitPost(photoSlots), (req, res) => res.json({ ok: true }));
+      app.use((error, req, res, next) => {
+        void next;
+        res.status(error.status ?? 500).json({ error: { name: error.name } });
+      });
+      const res = await request(app).post('/no-auth');
+      expect([res.status, res.body.error.name]).toEqual([500, 'TypeError']);
+      expect(photoSlots.stats().pending).toBe(0);
+      expect(photoSlots.pendingByUser()).toEqual({});
+    });
+  });
+
+  describe('checks before admission (pre-admission eligibility)', () => {
+    const STALL = 20 * 1024 * 1024; // declared body size; only the first 100 bytes are sent
+    const stalled = (token, key) =>
+      rawPost(token, { send: multipart().subarray(0, 100), declaredLength: STALL, key });
+    const CLOSED = {
+      status: 400,
+      body: {
+        error: {
+          code: 'VALIDATION_ERROR',
+          details: [{ path: 'declaration.version', code: 'DECLARATION_VERSION_INVALID' }],
+        },
+      },
+    };
+    /** Refused before admission: no place taken, nothing decoded or stored. */
+    const expectNotAdmitted = (photoSlots) => {
+      expect(photoSlots.stats()).toMatchObject({ pending: 0, active: 0, queued: 0 });
+      expect(photoSlots.pendingByUser()).toEqual({});
+      expect(processing.max).toBe(0);
+    };
+    /**
+     * Fill every place with other donors' posts, so a post that reached admission would get 503:
+     * any other answer shows it was refused before admission. Returns the release.
+     */
+    const fillEveryPlace = (photoSlots) => {
+      const held = ['x', 'x', 'y', 'y', 'z', 'z'].map((donor) => photoSlots.tryEnter(donor));
+      return () => {
+        expect(photoSlots.pendingByUser()).toEqual({ x: 2, y: 2, z: 2 }); // none taken meanwhile
+        held.forEach((leave) => leave());
+      };
+    };
+    async function unverifiedOrganisation(user) {
+      const org = await Organization.collection.insertOne({
+        name: 'Fixture Kitchen',
+        type: 'food_business',
+        owner: user._id,
+        verification: { status: 'pending' },
+      });
+      await mongoose.model('User').updateOne({ _id: user._id }, { organization: org.insertedId });
+      return org.insertedId;
+    }
+
+    it('with posting closed, a post without a key is refused before admission, its body unread', async () => {
+      const photoSlots = createPhotoSlots();
+      const { app } = build({ declarations: {}, photoSlots });
+      const a = await signIn(app);
+      await listen(app);
+      const release = fillEveryPlace(photoSlots);
+      // No Idempotency-Key header at all.
+      const req = http.request({
+        host: '127.0.0.1',
+        port: server.address().port,
+        method: 'POST',
+        path: '/api/v1/donations',
+        agent: false,
+        headers: {
+          Authorization: `Bearer ${a.token}`,
+          'Content-Type': `multipart/form-data; boundary=${BOUNDARY}`,
+          'Content-Length': STALL,
+        },
+      });
+      const response = new Promise((resolve) => {
+        req.on('response', (res) => {
+          let text = '';
+          res.on('data', (chunk) => (text += chunk));
+          res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(text || '{}') }));
+        });
+      });
+      req.write(multipart().subarray(0, 100)); // the rest never arrives
+      const res = await within(response);
+      req.destroy();
+      expect(res).toEqual(CLOSED);
+      release();
+      expectNotAdmitted(photoSlots);
+      await expectNothingStored();
+    });
+
+    it("with posting closed, a key with no listing (even another donor's) is refused before admission", async () => {
+      const photoSlots = createPhotoSlots();
+      const { app } = build({ declarations: {}, photoSlots });
+      const [a, b] = [await signIn(app), await signIn(app)];
+      await Donation.collection.insertOne({ donor: b.user._id, idempotencyKey: 'pre-key-other' });
+      await listen(app);
+      const release = fillEveryPlace(photoSlots);
+      for (const key of ['pre-key-unused', 'pre-key-other']) {
+        const attempt = stalled(a.token, key);
+        const res = await within(attempt.response);
+        attempt.req.destroy();
+        expect(res).toEqual(CLOSED);
+      }
+      release();
+      expectNotAdmitted(photoSlots);
+      expect(storage.files.size).toBe(0);
+      expect(await Donation.countDocuments()).toBe(1); // only donor b's
+    });
+
+    it('after posting closes, an eligible donor replays a completed listing; a changed one gets 409', async () => {
+      const open = build();
+      const a = await signIn(open.app);
+      const first = await post(open.app, a.token, { key: 'pre-key-replay' });
+      expect(first.status).toBe(201);
+      processing.max = 0;
+
+      const photoSlots = createPhotoSlots();
+      const { app } = build({ declarations: {}, photoSlots }); // posting closed now
+      const replay = await post(app, a.token, { key: 'pre-key-replay' });
+      expect([replay.status, replay.body.replayed, replay.body.donation.id]).toEqual([
+        200,
+        true,
+        first.body.donation.id,
+      ]);
+      const changed = await post(app, a.token, {
+        key: 'pre-key-replay',
+        data: payload({ notes: 'Something else' }),
+      });
+      expect([changed.status, changed.body.error.code]).toEqual([409, 'IDEMPOTENCY_KEY_REUSED']);
+      const fresh = await post(app, a.token, { key: 'pre-key-new' });
+      expect([fresh.status, fresh.body]).toEqual([CLOSED.status, CLOSED.body]);
+      expect(await Donation.countDocuments()).toBe(1);
+      expect(processing.max).toBe(0); // nothing decoded after posting closed
+      expect(photoSlots.pendingByUser()).toEqual({});
+
+      // A retry of that listing is admitted as before: it counts towards the donor's limit.
+      await listen(app);
+      const uploading = stalled(a.token, 'pre-key-replay');
+      await vi.waitFor(() =>
+        expect(photoSlots.pendingByUser()).toEqual({ [String(a.user._id)]: 1 }),
+      );
+      uploading.req.destroy();
+      await vi.waitFor(() => expect(photoSlots.pendingByUser()).toEqual({}));
+    });
+
+    it('refuses an ineligible donor with 403 before admission, even when every place is taken', async () => {
+      const photoSlots = createPhotoSlots();
+      const { app } = build({ photoSlots });
+      const a = await signIn(app);
+      await unverifiedOrganisation(a.user);
+      await listen(app);
+      const release = fillEveryPlace(photoSlots);
+
+      const attempt = stalled(a.token, 'pre-key-org');
+      const res = await within(attempt.response);
+      attempt.req.destroy();
+      expect(res).toEqual({ status: 403, body: { error: { code: 'ORGANIZATION_NOT_VERIFIED' } } });
+      release();
+      expectNotAdmitted(photoSlots);
+      await expectNothingStored();
+    });
+
+    it('an ineligible donor cannot replay a completed listing after posting closes', async () => {
+      const open = build();
+      const [a, s] = [await signIn(open.app), await signIn(open.app)];
+      expect((await post(open.app, a.token, { key: 'pre-key-org-replay' })).status).toBe(201);
+      expect((await post(open.app, s.token, { key: 'pre-key-suspended' })).status).toBe(201);
+      await unverifiedOrganisation(a.user);
+      await mongoose.model('User').updateOne({ _id: s.user._id }, { standing: 'suspended' });
+
+      const photoSlots = createPhotoSlots();
+      const { app } = build({ declarations: {}, photoSlots });
+      await listen(app);
+      const release = fillEveryPlace(photoSlots);
+      const orgRetry = stalled(a.token, 'pre-key-org-replay');
+      const suspendedRetry = stalled(s.token, 'pre-key-suspended');
+      const [orgRes, suspendedRes] = [
+        await within(orgRetry.response),
+        await within(suspendedRetry.response),
+      ];
+      orgRetry.req.destroy();
+      suspendedRetry.req.destroy();
+      expect(orgRes).toEqual({
+        status: 403,
+        body: { error: { code: 'ORGANIZATION_NOT_VERIFIED' } },
+      });
+      expect(suspendedRes).toEqual({ status: 403, body: { error: { code: 'ACCOUNT_SUSPENDED' } } });
+      release();
+      expect(photoSlots.pendingByUser()).toEqual({});
+      expect(await Donation.countDocuments()).toBe(2);
+    });
+
+    it('still re-checks eligibility once the body has arrived', async () => {
+      const photoSlots = createPhotoSlots();
+      const { app } = build({ photoSlots });
+      const a = await signIn(app);
+      const orgId = await unverifiedOrganisation(a.user);
+      await Organization.collection.updateOne(
+        { _id: orgId },
+        { $set: { 'verification.status': 'verified' } },
+      );
+      await listen(app);
+      const body = multipart();
+      const upload = rawPost(a.token, {
+        send: body.subarray(0, 100),
+        declaredLength: body.length,
+        key: 'pre-key-recheck',
+      });
+      await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(1)); // admitted
+      await Organization.collection.updateOne(
+        { _id: orgId },
+        { $set: { 'verification.status': 'pending' } },
+      );
+      upload.req.end(body.subarray(100));
+      expect(await within(upload.response)).toEqual({
+        status: 403,
+        body: { error: { code: 'ORGANIZATION_NOT_VERIFIED' } },
+      });
+      await vi.waitFor(() => expect(photoSlots.pendingByUser()).toEqual({}));
+      await expectNothingStored();
+    });
+
+    it('a database failure in the check fails with 500 before the upload, taking no place', async () => {
+      const photoSlots = createPhotoSlots();
+      const { app } = build({ declarations: {}, photoSlots });
+      const a = await signIn(app);
+      await listen(app);
+      const release = fillEveryPlace(photoSlots);
+      const exists = vi.spyOn(Donation, 'exists').mockRejectedValueOnce(new Error('db down'));
+      try {
+        const attempt = stalled(a.token, 'pre-key-db-down');
+        const res = await within(attempt.response);
+        attempt.req.destroy();
+        expect(res).toEqual({ status: 500, body: { error: { code: 'INTERNAL_ERROR' } } });
+        expect(exists).toHaveBeenCalledTimes(1);
+      } finally {
+        exists.mockRestore();
+      }
+      release();
+      expectNotAdmitted(photoSlots);
+      await expectNothingStored();
     });
   });
 
@@ -2186,7 +2627,7 @@ describe('process-wide photo limits (C1)', () => {
       const { app } = build({ photoSlots, uploadDeadlineMs: DEADLINE });
       const { token } = await signIn(app);
       await listen(app);
-      const other = photoSlots.tryEnter(); // a second admitted post, so a double free would show
+      const other = photoSlots.tryEnter('another-donor'); // a second admitted post, so a double free would show
 
       const { response } = stalledPost(token);
       await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(2));
@@ -2311,7 +2752,7 @@ describe('process-wide photo limits (C1)', () => {
       const { app } = build({ photoSlots, uploadDeadlineMs: DEADLINE });
       const { token } = await signIn(app);
       await listen(app);
-      const other = photoSlots.tryEnter();
+      const other = photoSlots.tryEnter('another-donor');
 
       const { req } = stalledPost(token);
       await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(2));
