@@ -11,6 +11,7 @@ import {
   USE_BY_CUTOFF_POLICIES,
   checkDonationSafety,
   createDonationSchema,
+  currentDeclarationVersion,
   isCurrentDeclarationVersion,
 } from '@annmitra/shared';
 import { AppError } from '../../utils/AppError.js';
@@ -184,6 +185,24 @@ export function createDonationService({
     const refusal = donorEligibility(user, organization);
     if (refusal) throw new AppError(refusal.status, refusal.code);
     return { user, organization };
+  }
+
+  /**
+   * Refuse a post that cannot succeed, before it is admitted and its body is read (PHASE-4 §6):
+   * an ineligible donor (the rule `create` applies again once the body has arrived), or a new
+   * listing while posting is closed (no current declaration version), with the same 400
+   * `DECLARATION_VERSION_INVALID` that `create` gives. While posting is closed, only a retry
+   * whose key already has one of this donor's listings goes on, so that `create` can compare
+   * fingerprints and replay it or refuse it with 409.
+   */
+  async function assertCanPost({ userId, idempotencyKey = null }) {
+    const { user } = await assertEligible(userId);
+    if (currentDeclarationVersion(versions) !== null) return;
+    if (idempotencyKey && (await Donation.exists({ donor: user._id, idempotencyKey }))) return;
+    throw validationError(
+      'declaration.version',
+      DONATION_VALIDATION_CODES.DECLARATION_VERSION_INVALID,
+    );
   }
 
   /**
@@ -483,5 +502,5 @@ export function createDonationService({
     return Donation.find(filter, { _id: 1 }).sort({ safeUntil: 1 }).limit(limit).lean();
   }
 
-  return { create, listMine, exportMine, get, cancel, getPhoto, findDueForExpiry };
+  return { assertCanPost, create, listMine, exportMine, get, cancel, getPhoto, findDueForExpiry };
 }

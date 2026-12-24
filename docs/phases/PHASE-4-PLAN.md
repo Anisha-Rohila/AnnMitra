@@ -1915,5 +1915,54 @@ a `leave` that never frees the donor's count fails 12.
 
 **Verification** (2026-12-23; Windows, Node 26.15.1; local): `npm run check` passed: Prettier,
 ESLint, shared 325, server 1028 (was 1009), client 406, build. CI has not run on this change.
+The follow-up commit `a73e348` added `Retry-After: 120` to the per-donor 429 (PHASE-4 §6) and
+one test, so server 1029; that commit was verified with the same `npm run check`.
+
+**Rollback.** Revert the commit; no data migration is involved.
+
+## 45. Eligibility checked before admission (2026-12-24)
+
+Read-only review of upload risks found that, with posting closed, any verified donor could still
+hold upload places: admission and the upload came before the checks that refuse every post, so
+three accounts could keep all 6 places full. Owner decisions: refuse such posts before admission;
+reuse the existing 400 `DECLARATION_VERSION_INVALID` (no new error); keep replay of a completed
+listing after posting closes for an eligible donor whose key and fingerprint match; an ineligible
+donor cannot replay; accept the resulting order of responses (403 before 503, the declaration
+error before body and schema checks while closed, a database failure as 500 before the upload).
+Posting stays closed; the limits (2 per donor, 6 overall, 120 s) are unchanged.
+
+**What changed.**
+
+| File                                               | Change                                                                                                                                                                                                                                                         |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/src/modules/donations/donation.service.js` | New `assertCanPost({ userId, idempotencyKey })`: `assertEligible` (the rule `create` uses), then, only while no declaration version is current, `Donation.exists({ donor, idempotencyKey })`; without such a listing it throws the existing declaration error. |
+| `server/src/modules/donations/donation.routes.js`  | One async step after the `Idempotency-Key` check and before `admitPost`, calling `assertCanPost`.                                                                                                                                                              |
+
+`create` is unchanged: it still re-checks eligibility after the body, then compares fingerprints
+(replay or 409), then validates; the unique index still settles same-key races. Extra queries
+before admission: the user by `_id`, the organisation for donors linked to one, and, only while
+posting is closed and a key is sent, one lookup on the `(donor, idempotencyKey)` unique index.
+Whether posting is open is fixed for the process (the declaration map is a code constant), so the
+check cannot race with it. No model, index or migration change.
+
+**Tests.** `donations.test.js` (+7), five of them with every place held by other donors, so a post that
+reached admission would get 503: with posting closed, no key and an unused key (also another
+donor's key) get the declaration error before the body is sent in full; after posting closes, an
+eligible donor's same retry replays (200, same listing), a changed one gets 409 and a new key the
+declaration error, and the retry of an existing listing is still admitted; a donor whose
+organisation is not verified gets 403 when every place is taken; an unverified or suspended donor
+cannot replay; eligibility is re-checked after the body; a database failure gives 500 with no
+place taken. Three existing tests went through the real app (posting closed) to the upload:
+`phase4-wiring.test.js`'s timeout and per-donor tests now store a listing for the key first, so
+they still reach admission, and expect that one listing; `phase4-patch2.test.js`'s "Best Before
+only" row now gets the declaration error before the body is read (the Use-by rule is still tested
+with posting open in `donations.test.js`). Mutation check: running the step after admission fails
+5 of the 7 new tests.
+
+**Verification** (2026-12-24; Windows, Node 26.15.1; local): Prettier and ESLint passed; shared
+325; server 1036 (was 1029); client 406; build passed. A single `npm run check` run was stopped
+for low memory during the server tests, so its steps were run one at a time; the first client run
+had one routing test time out waiting for the sign-in page (6/6 when re-run alone; the full client
+suite then passed, 406). CI has not run on this change.
 
 **Rollback.** Revert the commit; no data migration is involved.

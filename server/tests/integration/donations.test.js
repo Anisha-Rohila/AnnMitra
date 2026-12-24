@@ -2280,6 +2280,236 @@ describe('process-wide photo limits (C1)', () => {
     });
   });
 
+  describe('checks before admission (pre-admission eligibility)', () => {
+    const STALL = 20 * 1024 * 1024; // declared body size; only the first 100 bytes are sent
+    const stalled = (token, key) =>
+      rawPost(token, { send: multipart().subarray(0, 100), declaredLength: STALL, key });
+    const CLOSED = {
+      status: 400,
+      body: {
+        error: {
+          code: 'VALIDATION_ERROR',
+          details: [{ path: 'declaration.version', code: 'DECLARATION_VERSION_INVALID' }],
+        },
+      },
+    };
+    /** Refused before admission: no place taken, nothing decoded or stored. */
+    const expectNotAdmitted = (photoSlots) => {
+      expect(photoSlots.stats()).toMatchObject({ pending: 0, active: 0, queued: 0 });
+      expect(photoSlots.pendingByUser()).toEqual({});
+      expect(processing.max).toBe(0);
+    };
+    /**
+     * Fill every place with other donors' posts, so a post that reached admission would get 503:
+     * any other answer shows it was refused before admission. Returns the release.
+     */
+    const fillEveryPlace = (photoSlots) => {
+      const held = ['x', 'x', 'y', 'y', 'z', 'z'].map((donor) => photoSlots.tryEnter(donor));
+      return () => {
+        expect(photoSlots.pendingByUser()).toEqual({ x: 2, y: 2, z: 2 }); // none taken meanwhile
+        held.forEach((leave) => leave());
+      };
+    };
+    async function unverifiedOrganisation(user) {
+      const org = await Organization.collection.insertOne({
+        name: 'Fixture Kitchen',
+        type: 'food_business',
+        owner: user._id,
+        verification: { status: 'pending' },
+      });
+      await mongoose.model('User').updateOne({ _id: user._id }, { organization: org.insertedId });
+      return org.insertedId;
+    }
+
+    it('with posting closed, a post without a key is refused before admission, its body unread', async () => {
+      const photoSlots = createPhotoSlots();
+      const { app } = build({ declarations: {}, photoSlots });
+      const a = await signIn(app);
+      await listen(app);
+      const release = fillEveryPlace(photoSlots);
+      // No Idempotency-Key header at all.
+      const req = http.request({
+        host: '127.0.0.1',
+        port: server.address().port,
+        method: 'POST',
+        path: '/api/v1/donations',
+        agent: false,
+        headers: {
+          Authorization: `Bearer ${a.token}`,
+          'Content-Type': `multipart/form-data; boundary=${BOUNDARY}`,
+          'Content-Length': STALL,
+        },
+      });
+      const response = new Promise((resolve) => {
+        req.on('response', (res) => {
+          let text = '';
+          res.on('data', (chunk) => (text += chunk));
+          res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(text || '{}') }));
+        });
+      });
+      req.write(multipart().subarray(0, 100)); // the rest never arrives
+      const res = await within(response);
+      req.destroy();
+      expect(res).toEqual(CLOSED);
+      release();
+      expectNotAdmitted(photoSlots);
+      await expectNothingStored();
+    });
+
+    it("with posting closed, a key with no listing (even another donor's) is refused before admission", async () => {
+      const photoSlots = createPhotoSlots();
+      const { app } = build({ declarations: {}, photoSlots });
+      const [a, b] = [await signIn(app), await signIn(app)];
+      await Donation.collection.insertOne({ donor: b.user._id, idempotencyKey: 'pre-key-other' });
+      await listen(app);
+      const release = fillEveryPlace(photoSlots);
+      for (const key of ['pre-key-unused', 'pre-key-other']) {
+        const attempt = stalled(a.token, key);
+        const res = await within(attempt.response);
+        attempt.req.destroy();
+        expect(res).toEqual(CLOSED);
+      }
+      release();
+      expectNotAdmitted(photoSlots);
+      expect(storage.files.size).toBe(0);
+      expect(await Donation.countDocuments()).toBe(1); // only donor b's
+    });
+
+    it('after posting closes, an eligible donor replays a completed listing; a changed one gets 409', async () => {
+      const open = build();
+      const a = await signIn(open.app);
+      const first = await post(open.app, a.token, { key: 'pre-key-replay' });
+      expect(first.status).toBe(201);
+      processing.max = 0;
+
+      const photoSlots = createPhotoSlots();
+      const { app } = build({ declarations: {}, photoSlots }); // posting closed now
+      const replay = await post(app, a.token, { key: 'pre-key-replay' });
+      expect([replay.status, replay.body.replayed, replay.body.donation.id]).toEqual([
+        200,
+        true,
+        first.body.donation.id,
+      ]);
+      const changed = await post(app, a.token, {
+        key: 'pre-key-replay',
+        data: payload({ notes: 'Something else' }),
+      });
+      expect([changed.status, changed.body.error.code]).toEqual([409, 'IDEMPOTENCY_KEY_REUSED']);
+      const fresh = await post(app, a.token, { key: 'pre-key-new' });
+      expect([fresh.status, fresh.body]).toEqual([CLOSED.status, CLOSED.body]);
+      expect(await Donation.countDocuments()).toBe(1);
+      expect(processing.max).toBe(0); // nothing decoded after posting closed
+      expect(photoSlots.pendingByUser()).toEqual({});
+
+      // A retry of that listing is admitted as before: it counts towards the donor's limit.
+      await listen(app);
+      const uploading = stalled(a.token, 'pre-key-replay');
+      await vi.waitFor(() =>
+        expect(photoSlots.pendingByUser()).toEqual({ [String(a.user._id)]: 1 }),
+      );
+      uploading.req.destroy();
+      await vi.waitFor(() => expect(photoSlots.pendingByUser()).toEqual({}));
+    });
+
+    it('refuses an ineligible donor with 403 before admission, even when every place is taken', async () => {
+      const photoSlots = createPhotoSlots();
+      const { app } = build({ photoSlots });
+      const a = await signIn(app);
+      await unverifiedOrganisation(a.user);
+      await listen(app);
+      const release = fillEveryPlace(photoSlots);
+
+      const attempt = stalled(a.token, 'pre-key-org');
+      const res = await within(attempt.response);
+      attempt.req.destroy();
+      expect(res).toEqual({ status: 403, body: { error: { code: 'ORGANIZATION_NOT_VERIFIED' } } });
+      release();
+      expectNotAdmitted(photoSlots);
+      await expectNothingStored();
+    });
+
+    it('an ineligible donor cannot replay a completed listing after posting closes', async () => {
+      const open = build();
+      const [a, s] = [await signIn(open.app), await signIn(open.app)];
+      expect((await post(open.app, a.token, { key: 'pre-key-org-replay' })).status).toBe(201);
+      expect((await post(open.app, s.token, { key: 'pre-key-suspended' })).status).toBe(201);
+      await unverifiedOrganisation(a.user);
+      await mongoose.model('User').updateOne({ _id: s.user._id }, { standing: 'suspended' });
+
+      const photoSlots = createPhotoSlots();
+      const { app } = build({ declarations: {}, photoSlots });
+      await listen(app);
+      const release = fillEveryPlace(photoSlots);
+      const orgRetry = stalled(a.token, 'pre-key-org-replay');
+      const suspendedRetry = stalled(s.token, 'pre-key-suspended');
+      const [orgRes, suspendedRes] = [
+        await within(orgRetry.response),
+        await within(suspendedRetry.response),
+      ];
+      orgRetry.req.destroy();
+      suspendedRetry.req.destroy();
+      expect(orgRes).toEqual({
+        status: 403,
+        body: { error: { code: 'ORGANIZATION_NOT_VERIFIED' } },
+      });
+      expect(suspendedRes).toEqual({ status: 403, body: { error: { code: 'ACCOUNT_SUSPENDED' } } });
+      release();
+      expect(photoSlots.pendingByUser()).toEqual({});
+      expect(await Donation.countDocuments()).toBe(2);
+    });
+
+    it('still re-checks eligibility once the body has arrived', async () => {
+      const photoSlots = createPhotoSlots();
+      const { app } = build({ photoSlots });
+      const a = await signIn(app);
+      const orgId = await unverifiedOrganisation(a.user);
+      await Organization.collection.updateOne(
+        { _id: orgId },
+        { $set: { 'verification.status': 'verified' } },
+      );
+      await listen(app);
+      const body = multipart();
+      const upload = rawPost(a.token, {
+        send: body.subarray(0, 100),
+        declaredLength: body.length,
+        key: 'pre-key-recheck',
+      });
+      await vi.waitFor(() => expect(photoSlots.stats().pending).toBe(1)); // admitted
+      await Organization.collection.updateOne(
+        { _id: orgId },
+        { $set: { 'verification.status': 'pending' } },
+      );
+      upload.req.end(body.subarray(100));
+      expect(await within(upload.response)).toEqual({
+        status: 403,
+        body: { error: { code: 'ORGANIZATION_NOT_VERIFIED' } },
+      });
+      await vi.waitFor(() => expect(photoSlots.pendingByUser()).toEqual({}));
+      await expectNothingStored();
+    });
+
+    it('a database failure in the check fails with 500 before the upload, taking no place', async () => {
+      const photoSlots = createPhotoSlots();
+      const { app } = build({ declarations: {}, photoSlots });
+      const a = await signIn(app);
+      await listen(app);
+      const release = fillEveryPlace(photoSlots);
+      const exists = vi.spyOn(Donation, 'exists').mockRejectedValueOnce(new Error('db down'));
+      try {
+        const attempt = stalled(a.token, 'pre-key-db-down');
+        const res = await within(attempt.response);
+        attempt.req.destroy();
+        expect(res).toEqual({ status: 500, body: { error: { code: 'INTERNAL_ERROR' } } });
+        expect(exists).toHaveBeenCalledTimes(1);
+      } finally {
+        exists.mockRestore();
+      }
+      release();
+      expectNotAdmitted(photoSlots);
+      await expectNothingStored();
+    });
+  });
+
   it('posts from different donors share one processing slot, in arrival order', async () => {
     const photoSlots = createPhotoSlots({ maxActive: 1, maxPending: 6, queueTimeoutMs: 60_000 });
     const { app } = build({ photoSlots });

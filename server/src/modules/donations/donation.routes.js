@@ -261,6 +261,15 @@ export function createDonationRouter({
       req.idempotencyKey = key;
       next();
     },
+    // Before admission and the body: an ineligible donor, or a new listing while posting is
+    // closed, is refused without taking a place (PHASE-4 §6).
+    async (req, res, next) => {
+      await donations.assertCanPost({
+        userId: req.auth.userId,
+        idempotencyKey: req.idempotencyKey,
+      });
+      next();
+    },
     photoSlots ? admitPost(photoSlots, logger) : [],
     uploadDeadline(uploadDeadlineMs, logger),
     parsePhotos,

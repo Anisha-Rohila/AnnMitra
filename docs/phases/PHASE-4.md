@@ -166,6 +166,16 @@ validate `data` → load active rules and run §4 → decode and re-encode photo
 shared processing slot → store photos → transaction (insert donation + audit `donation.created`)
 → on any failure after storing, delete the stored photos (as Phase 3 does for documents).
 
+Before admission: once the donor's role, verified email, upload limit and `Idempotency-Key` are
+checked, a post that cannot succeed is refused before it is admitted or its body is read, and
+takes no place. An ineligible donor (the same rule as on posting: suspended, or a linked food
+business that is not verified) gets 403, even when the server is full. While
+posting is closed (no current declaration version), a post without a key, or with a key that has
+none of this donor's listings, gets the same 400 `DECLARATION_VERSION_INVALID` as before, ahead
+of any body or schema check. Only a retry whose key already has one of the donor's listings goes
+on to admission, so that its fingerprint can be compared. A database failure in this step is a
+500 before the upload. Eligibility is checked again once the body has arrived.
+
 Admission: at most 6 posts per API process may be in progress at once, from admission until the
 response is over and the post's work has ended, and at most 2 of them from one donor
 (`maxPendingPerUser`, counted for the authenticated `req.auth.userId`). A further post, a post
@@ -187,7 +197,9 @@ refused with 409 `IDEMPOTENCY_KEY_REUSED` if it differs). The per-donor 429 carr
 wait, since a place is usually freed sooner. Replaying before admission is deliberately not done:
 without the body it would mean replaying on the key alone, weakening the fingerprint check, and
 reading the body first would let a donor's retries get past the per-donor limit. The global and
-shutdown 503 refusals carry no `Retry-After`.
+shutdown 503 refusals carry no `Retry-After`. After posting closes, an eligible donor's retry of a
+completed listing is still replayed when the key and fingerprint match (409 if they do not); a
+donor who is no longer eligible cannot replay it.
 
 Upload deadline: the whole request body must arrive within 120 s (`UPLOAD_DEADLINE_MS`). The clock
 starts after admission, just before multer, so the earlier steps and photo processing are not
@@ -364,7 +376,9 @@ end-to-end 7) plus the new tests.
   admin governance (ADR-0015 D16).
 - **Posting places can still be monopolised with several accounts (Finding 2: mitigated, not
   resolved).** Admission (§6) allows 6 posts per API process and, since PHASE-4-PLAN §44, at most
-  2 per donor, so one account can no longer take every place. An admitted post still keeps its
+  2 per donor, so one account can no longer take every place. Since PHASE-4-PLAN §45, while
+  posting is closed only a retry of an existing listing is admitted at all, so the risk applies
+  once posting opens. An admitted post still keeps its
   place until its body arrives or the 120 s upload deadline passes, so **three or more verified
   donor accounts** sending posts slowly can still make every other donor's post fail with 503
   `STORAGE_UNAVAILABLE` for up to 120 s at a time. The limit is per account, not per person,

@@ -22,6 +22,13 @@ beforeAll(async () => {
 afterAll(() => stop());
 beforeEach(() => clearDatabase());
 
+/**
+ * One of the donor's listings already stored under `key`. Posting is closed in the real app, so
+ * only a retry of such a listing gets past the check before admission (PHASE-4 §6).
+ */
+const storedListing = (donor, key) =>
+  Donation.collection.insertOne({ donor: donor._id, idempotencyKey: key, status: 'listed' });
+
 const HOUR = 3_600_000;
 const istDate = (days) =>
   new Date(Date.now() + 5.5 * HOUR + days * 24 * HOUR).toISOString().slice(0, 10);
@@ -115,7 +122,8 @@ describe('server.js donation wiring (prepared)', () => {
     const warn = vi.spyOn(logger, 'warn');
     const deps = createDonationDependencies(testConfig());
     const app = createApp({ config: testConfig(), logger, donations: deps });
-    const { token } = await signIn(app);
+    const { token, user } = await signIn(app);
+    await storedListing(user, 'wiring-timeout-key');
     const server = http.createServer(app);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     // Shorten only the route's own 120 s upload deadline; every other timer runs as normal.
@@ -158,7 +166,7 @@ describe('server.js donation wiring (prepared)', () => {
         { event: 'donation_upload_timeout', deadlineMs: UPLOAD_DEADLINE_MS },
         'Donation photo upload timed out',
       );
-      expect(await Donation.countDocuments()).toBe(0);
+      expect(await Donation.countDocuments()).toBe(1); // only the stored listing
     } finally {
       timers.mockRestore();
       server.closeAllConnections();
@@ -172,6 +180,7 @@ describe('server.js donation wiring (prepared)', () => {
     const deps = createDonationDependencies(testConfig());
     const app = createApp({ config: testConfig(), logger, donations: deps });
     const { user, token } = await signIn(app);
+    await storedListing(user, 'wiring-per-donor-key');
     // Two posts of this donor already in progress, as if still uploading.
     const held = [
       deps.photoSlots.tryEnter(String(user._id)),
@@ -189,7 +198,7 @@ describe('server.js donation wiring (prepared)', () => {
         expect.any(String),
       );
       expect(deps.photoSlots.stats().pending).toBe(2);
-      expect(await Donation.countDocuments()).toBe(0);
+      expect(await Donation.countDocuments()).toBe(1); // only the stored listing
     } finally {
       held.forEach((leave) => leave());
     }

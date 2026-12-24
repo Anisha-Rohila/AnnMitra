@@ -254,3 +254,17 @@ place, but three or more verified donor accounts posting slowly still can, for u
 time (PHASE-4 §14). A minimum upload rate or idle-body timeout is not decided. This residual risk
 needs an owner review before any pilot; everything else in §10 and §15.2 is unchanged, and every
 post is still refused.
+
+## 17. Eligibility before admission (2026-12-24)
+
+A post that cannot succeed is now refused before it takes an upload place or its body is read:
+an ineligible donor gets 403, and while posting is closed a post that is not a retry of an existing
+listing gets the existing 400 `DECLARATION_VERSION_INVALID` (PHASE-4 §6, PHASE-4-PLAN §45). So,
+while posting is closed, accounts can no longer hold upload places with posts that would be
+refused anyway. A completed listing is still replayed after posting closes for an eligible donor
+whose key and fingerprint match. §16's count (server 1028) was before `a73e348`, which added one
+test (1029). Local verification only (Windows, Node 26.15.1): shared 325, server 1036, client
+406, Prettier, ESLint and build passed, run step by step after a low-memory stop; CI has not run.
+
+Finding 2 stays **mitigated, not resolved**: once posting opens, three or more verified donor
+accounts can still fill the places for up to 120 s at a time (PHASE-4 §14).
