@@ -1966,3 +1966,24 @@ had one routing test time out waiting for the sign-in page (6/6 when re-run alon
 suite then passed, 406). CI has not run on this change.
 
 **Rollback.** Revert the commit; no data migration is involved.
+
+## 46. PR #3 merge and post-merge verification (2026-12-24)
+
+PR #3 (`phase-4-hardening` → `main`) was merged as `688c84e`, with the five commits of §43–§45:
+`71761e9` (PR #2 verification records), `ee23d34` (2-per-donor limit, §44), `a73e348`
+(`Retry-After: 120`), `17c710d` (eligibility before admission, §45) and `12d86ac` (release-report
+wording). The merge's tree is identical to `12d86ac`. GitHub CI passed on PR #3 (run 51527004474,
+at `12d86ac`) and on the push to `main` (run 51528426180, at `688c84e`), so the "CI has not run"
+notes in §44 and §45 are superseded.
+
+| Check at `688c84e` (local: Windows, Node 26.15.1) | Result    |
+| ------------------------------------------------- | --------- |
+| `npm run check`: Prettier, ESLint                 | passed    |
+| Shared tests                                      | 325/325   |
+| Server tests                                      | 1036/1036 |
+| Client tests                                      | 406/406   |
+| Production build                                  | passed    |
+| Total                                             | 1767/1767 |
+
+Nothing changes in scope or approvals: posting stays refused (no declaration version), Finding 2
+stays mitigated, not resolved, and every item listed as pending in §43–§45 remains pending.

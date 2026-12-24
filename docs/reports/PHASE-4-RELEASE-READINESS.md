@@ -268,3 +268,11 @@ test (1029). Local verification only (Windows, Node 26.15.1): shared 325, server
 
 Finding 2 stays **mitigated, not resolved**: once posting opens, three or more verified donor
 accounts can still fill the places for up to 120 s at a time (PHASE-4 §14).
+
+## 18. State after the PR #3 merge (2026-12-24)
+
+PR #3 was merged into `main` as `688c84e`, with the work in §16 and §17 (PHASE-4-PLAN §46). GitHub
+CI passed on PR #3 and on the push to `main` (PHASE-4-PLAN §46), superseding "CI has not run" in
+§16 and §17. A local `npm run check` at `688c84e` passed in a single run: shared 325, server 1036,
+client 406 (1767 tests), Prettier, ESLint and build. Release readiness is unchanged: every post is
+still refused, Finding 2 is mitigated, not resolved, and §10's pilot blockers remain.
