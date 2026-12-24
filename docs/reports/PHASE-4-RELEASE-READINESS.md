@@ -276,3 +276,14 @@ CI passed on PR #3 and on the push to `main` (PHASE-4-PLAN §46), superseding "C
 §16 and §17. A local `npm run check` at `688c84e` passed in a single run: shared 325, server 1036,
 client 406 (1767 tests), Prettier, ESLint and build. Release readiness is unchanged: every post is
 still refused, Finding 2 is mitigated, not resolved, and §10's pilot blockers remain.
+
+## 19. D17 approved, not implemented (2026-12-24)
+
+The owner approved ADR-0015 D17 (§8 item 8) as Option A: `ip: 'system'` with no actor for exactly
+`admin.seeded`, `donation.expired` and `food_safety_rule.created`; every other action still needs a
+valid client IP. The owner also clarified (2026-12-24) that a `'system'` entry with an actor is to
+be rejected for all three actions. This supersedes "D17" as pending in §1 and §10 item 3. It is an
+approval only: the audit service is unchanged, automatic expiry still cannot write its audit entry,
+and no sweeper, expiry schedule or seed script exists or is enabled. Implementation plan and the
+remaining decisions (when the sweeper runs, read-time expiry for Phase 5, retention): PHASE-4-PLAN
+§47. Release readiness is otherwise unchanged; every post is still refused.

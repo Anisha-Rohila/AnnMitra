@@ -25,6 +25,15 @@
     `/api/v1` CORS `allowedHeaders` (with `Content-Type` and `Authorization`); origins, methods
     and credentials are unchanged (PHASE-4-PLAN §29.2). The rest of patch 2 and patch 5 were approved
     later on 2026-12-22 and applied.
+  - **D17 request-less audit (§8 item 8), approved 2026-12-24: Option A** (PHASE-4-PLAN §7.1).
+    `buildAuditEntry` accepts `ip: 'system'`, with no actor, for exactly three actions:
+    `admin.seeded` (unchanged), `donation.expired` and `food_safety_rule.created`. Every other
+    action still needs a valid IPv4 or IPv6 client address. No "system" user and no loopback IP.
+    Owner clarification (2026-12-24): a `'system'` entry must have no actor; `buildAuditEntry` is to
+    reject one that has an actor, for each of the three actions. This approves the audit rule only:
+    it is **not implemented**, and the sweeper, any expiry schedule and the seed script are not
+    built or enabled (PHASE-4-PLAN §47). Not approved by this: posting, the declaration, any rule
+    (C2–C4) or any other §8 item.
   - **Patches 3, 7 and 6 (2026-12-22), applied in that order with the reviewed contents only:**
     client `Idempotency-Key` and donation API functions (3); `server.js` donation wiring with
     the private `donation-photos` store, `sharp` and `USE_BY_CUTOFF` (7); donor "My listings"
@@ -358,7 +367,7 @@ cancelled.
 
 `listed → cancelled` (owner) and `listed → expired` (sweeper), both final in Phase 4, through the
 shared state-machine helper with an audit entry in the same transaction. The sweeper's entry has no
-request and needs D17 (proposed).
+request and needs D17 (approved 2026-12-24, Option A; not yet implemented).
 
 ### D8. Voice input (approved)
 
@@ -484,7 +493,7 @@ forbidden phrases.
   a separate admin action. Its data file is empty until an approval is recorded here; with no
   approved rule it inserts nothing. Creating, seeding or approving a rule never activates it.
 
-### D17. Audit entries without an HTTP request (proposed; changes approved Phase 1 behaviour)
+### D17. Audit entries without an HTTP request (approved 2026-12-24, Option A; not implemented)
 
 The approved audit service ([PHASE-1.md](../phases/PHASE-1.md) §6;
 `server/src/modules/audit/audit.service.js`, `AUDIT_SYSTEM_IP`) requires a client IP on every entry
@@ -496,6 +505,16 @@ two actions, enforced in `buildAuditEntry` with tests like `admin.seeded`'s; eve
 unchanged. Without approval, the seed script is dropped (rules are created only through the admin
 API) and the sweeper is not built: automatic expiry is never shipped without its audit entry, so
 D7's `listed → expired` stays blocked until this is decided. Alternatives and their Phase 5 effect: [PHASE-4-PLAN.md](../phases/PHASE-4-PLAN.md) §7.1.
+
+**Owner decision (2026-12-24): approved, Option A** of PHASE-4-PLAN §7.1. The allowlist for
+`ip: 'system'` with no actor is exactly `admin.seeded`, `donation.expired` and
+`food_safety_rule.created`; every other action keeps requiring a valid client IP, and system writes
+are never attributed to a seeded user or a loopback IP (option D stays rejected). Owner
+clarification (2026-12-24): for all three actions, an entry with `ip: 'system'` must have no actor,
+and `buildAuditEntry` is to reject one that supplies an actor; entries with a real client IP keep
+today's rules. The proposal text above is kept as written. Approval is not implementation: the audit
+service still accepts `'system'` only for `admin.seeded` until the change in PHASE-4-PLAN §47 is
+reviewed and merged, and the sweeper and seed script are neither built nor scheduled.
 
 ## 5. Consolidated table
 
@@ -579,10 +598,14 @@ within 2 hours of preparation, and only after P1 and Q15 are resolved.
 3. At least one owner-approved rule, activated with its approval reference (D16), and an approved
    declaration version.
 
-## 8. Approvals needed (none given yet)
+## 8. Approvals needed
 
-Every row is **owner approval pending**. The recommendation column is a proposal, not a decision.
-"Evidence" names what must exist before the item could be approved in a less conservative way.
+Owner decisions recorded in this table: item 6 (approved 2026-12-22) and item 8 (D17, Option A,
+approved 2026-12-24), each shown in its recommendation cell; see also the owner-decisions list at
+the top of this record. Every other row is **owner approval pending**, and its recommendation is a
+proposal, not a decision. Approving one item approves nothing beyond that row. "Evidence or review
+needed" names the evidence or review an item still requires, or, for an approved item, what would
+be needed to relax the approved choice.
 
 | #   | Item                       | Options                                                                                              | Proposed recommendation (pending)                                                                      | Evidence or review needed                                          | Blocked until decided                                              |
 | --- | -------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
@@ -593,5 +616,5 @@ Every row is **owner approval pending**. The recommendation column is a proposal
 | 5   | Declaration                | Option A / Option B / other text                                                                     | Neither approved or published until qualified Indian food-law review                                   | Q13, Q17, Q19 (legal)                                              | **Every** posting (`DECLARATION_VERSION_INVALID`)                  |
 | 6   | Q12 Use-by cut-off         | start of the Use-by date / end of it | **Approved (owner, 2026-12-22): `start_of_day`**, 00:00 Asia/Kolkata at the start of the Use-by date | Only to relax it (legal or FSSAI clarification)                    | Final validator behaviour (already built this way)                 |
 | 7   | D16 rule administration    | approve / revise                                                                                     | Approve: inactive by default, separate activation, binding citation, approval reference, audit         | None                                                               | Rule administration and seeding design                             |
-| 8   | D17 audit system context   | approve / reject (seed script dropped; sweeper not built)                                     | Approve, limited to `donation.expired` and `food_safety_rule.created`                                  | None (changes approved Phase 1 audit behaviour)                    | Sweeper and seed script implementation                             |
+| 8   | D17 audit system context   | approve / reject (seed script dropped; sweeper not built)                                     | **Approved (owner, 2026-12-24): Option A**, exactly `admin.seeded`, `donation.expired`, `food_safety_rule.created`, with no actor; not yet implemented | None (changes approved Phase 1 audit behaviour)                    | Sweeper and seed script implementation                             |
 | 9   | §7 pilot blockers          | confirm / revise                                                                                     | Confirm all; all mandatory                                                                             | Legal review; amendment and IFSA rechecks                          | CEC Landran pilot                                                  |

@@ -1987,3 +1987,137 @@ notes in §44 and §45 are superseded.
 
 Nothing changes in scope or approvals: posting stays refused (no declaration version), Finding 2
 stays mitigated, not resolved, and every item listed as pending in §43–§45 remains pending.
+
+## 47. D17 approved (Option A): implementation plan (2026-12-24)
+
+**Owner decision (2026-12-24).** ADR-0015 D17 (§8 item 8) is approved as Option A of §7.1:
+`buildAuditEntry` may accept `ip: 'system'` with no actor for exactly `admin.seeded` (unchanged),
+`donation.expired` and `food_safety_rule.created`. Every other action keeps requiring a valid
+IPv4 or IPv6 client address; no "system" user or loopback IP (option D stays rejected). Owner
+clarification (2026-12-24): an entry with `ip: 'system'` must have no actor, for all three
+actions; one that supplies an actor is rejected.
+
+**Status: approved, not implemented.** As of `344c46b` the audit service still accepts `'system'`
+only for `admin.seeded` (`audit.service.js:78-81`), `donation.expired` is not an audit action,
+`expireOne` is refused by the real audit service, and no sweeper, schedule or seed script exists.
+Nothing below is built, and nothing is to be enabled until each step is separately approved.
+Posting stays refused (no declaration version), so no listing can come due in production.
+
+### 47.1 Step 1: the allowlist (Phase 1 audit change)
+
+- `audit.constants.js`: add `DONATION_EXPIRED: 'donation.expired'`, and export
+  `AUDIT_SYSTEM_IP_ACTIONS`, a frozen array (`Object.freeze([...])`) of exactly the three actions
+  `ADMIN_SEEDED`, `DONATION_EXPIRED` and `FOOD_SAFETY_RULE_CREATED`, as the single source of the
+  allowlist. A frozen array cannot be changed; a frozen `Set` could (its `add` still works).
+- `audit.service.js:78`: replace `action === AUDIT_ACTIONS.ADMIN_SEEDED` with
+  `AUDIT_SYSTEM_IP_ACTIONS.includes(action)`. Order and other checks unchanged: unknown action and
+  entity, entity id, the `unknown_login` sentinel, actor, then IP.
+- Actor absence (owner clarification, 2026-12-24): when `ip === AUDIT_SYSTEM_IP` and the action is
+  allowlisted, an actor must be absent (`undefined` or `null`, as the actor check already treats
+  them); otherwise `buildAuditEntry` throws `InvalidAuditEntryError` with a new code, proposed
+  `SYSTEM_ACTOR_NOT_ALLOWED` on field `actor`. This is the only behaviour change beyond the
+  allowlist: today an actor is accepted with `'system'` for `admin.seeded`, and the seed script
+  (`seedAdmin.js:172-178`) already sets none. Entries with a real client IP are unchanged: an
+  actor stays optional, and an admin creating a rule through the API keeps its actor and request
+  IP.
+- Error precedence: the earlier checks keep their order and codes (a malformed actor is still
+  `INVALID_ACTOR`, before any IP check). The IP step then decides, in this order:
+  1. `ip` not a string: `INVALID_IP` (unchanged).
+  2. `ip === 'system'` and the action not in `AUDIT_SYSTEM_IP_ACTIONS`: `INVALID_IP`, whether or
+     not an actor is supplied (unchanged).
+  3. `ip === 'system'`, the action allowlisted and an actor supplied: `SYSTEM_ACTOR_NOT_ALLOWED`
+     (new).
+  4. `ip === 'system'`, the action allowlisted and no actor: accepted.
+  5. Any other `ip`: `INVALID_IP` unless it is a valid IPv4 or IPv6 address; the actor stays
+     optional (unchanged).
+- `expireOne.js`: use `AUDIT_ACTIONS.DONATION_EXPIRED` instead of its local
+  `DONATION_EXPIRED_ACTION`, and keep that export as an alias only if a test needs it.
+- Tests (`server/tests/integration/audit.service.test.js`, the existing `ip 'system'` block):
+  - accepted for each of the three actions, stored with `ip: 'system'` and no actor. The shared
+    `entry()` helper (`audit.service.test.js:37-45`) sets an actor by default, so the existing
+    "is accepted for admin.seeded" test (`:155`) must be updated to pass `actor: undefined`, and
+    the new acceptance tests must do the same;
+  - rejected for each of the three actions when `ip: 'system'` comes with an actor (a valid
+    ObjectId), with the new code and nothing stored; `recordAudit` writes nothing;
+  - refused with `INVALID_IP` for **every other** value of `AUDIT_ACTIONS`: the existing `it.each`
+    (`audit.service.test.js:160`) excludes only `ADMIN_SEEDED`, so its filter changes to exclude
+    all of `AUDIT_SYSTEM_IP_ACTIONS`; it then still covers every other action, including any added
+    later;
+  - the allowlist equals exactly the three actions (a test fails if one is added or removed);
+  - empty, malformed or non-string IPs still refused for all actions, including the three;
+  - with a real client IP, each of the three actions is still accepted with or without an actor;
+  - `donation.expired` with a real IP accepted; `food_safety_rule.created` through the admin API
+    still records the request IP (`server/tests/integration/foodSafetyRules.test.js`, unchanged).
+- `donations.test.js:1061` ("is refused by the approved Phase 1 audit service") flips to
+  asserting success, one audit entry and the listing `expired`. The test at
+  `phase4-patch2.test.js:202` keeps asserting (lines 208–215) that `donation.cancelled` with
+  `ip: 'system'` is refused.
+
+### 47.2 Step 2: `expireOne` with the real audit service
+
+Already built (`expireOne.js`): inside one transaction, a conditional `findOneAndUpdate`
+(`status: 'listed', safeUntil ≤ at`) sets `expired` and `expiredAt`, then `recordAudit` writes
+`donation.expired` with before and after status. Tests to add, with the real audit service:
+
+- expires once and writes exactly one `donation.expired` entry (`ip: 'system'`, no actor);
+- an audit failure aborts the transaction: the listing stays `listed`, no entry;
+- two concurrent calls for one listing: one `true`, one `false`, one status change, one entry;
+- expiry and donor cancel at the same moment: exactly one wins (both require `listed`); if expiry
+  wins, cancel gets 409 `DONATION_STATE_CONFLICT`; the trail has one matching entry.
+
+### 47.3 Step 3: the sweeper (not to be enabled without approval)
+
+- New `server/src/jobs/sweeper.js`: `createSweeper({ runner, logger, intervalMs = 30_000 })` with
+  `start()` and `stop()`, around the existing `createExpiryRunner` (`findDue` =
+  `donations.findDueForExpiry`, `expireOne` = `createExpireOne({ audit: recordAudit })`). One run
+  per tick; the runner already refuses overlapping runs in one process and isolates failures.
+- `stop()` clears the timer and resolves after the run in progress finishes, so the database is
+  never closed under a transaction.
+- `server.js`: start after the database connects; never from `createApp`, so tests stay
+  deterministic. In shutdown, stop the sweeper before `closeGracefully` disconnects the database.
+  Whether it starts by default, behind a setting, or not at all until posting opens is an owner
+  decision (47.5).
+- **Restart recovery:** nothing is kept in memory between runs. The first run after start queries
+  `status: 'listed', safeUntil ≤ now` (oldest first, batches of `batchLimit`), so listings that
+  came due while the server was down expire then, in order; later ticks drain the rest.
+- **Starvation:** a listing whose expiry keeps failing stays first in "oldest first". Either skip
+  ids that failed in the last run, or log a warning when a whole batch fails, so new due listings
+  are not blocked behind persistent failures.
+- Tests (`server/tests/unit/sweeper.test.js`, fake timers; one integration test with the real
+  database): runs on each interval and not before; no overlap when a run is slow; leftovers past
+  `batchLimit` handled next tick; `stop()` waits for the run in progress and no run starts after
+  it; not started by `createApp`; started and stopped by `server.js` in that order; a database
+  error is logged (counts and error names only) and the next tick retries; restart with listings
+  already due expires them on the first run; persistent failures do not block newer listings.
+
+### 47.4 Idempotency, concurrency and deployment
+
+- Each listing expires at most once, with exactly one audit entry: the update is conditional on
+  `listed` and in the same transaction as the entry. A second sweeper, a retry or a crash between
+  runs can only find nothing to do. Correct with several API processes or instances, which would
+  only duplicate queries (each run's skipped count shows it).
+- Assumptions: one API instance (ARCHITECTURE.md §9: "Production runs one API instance");
+  MongoDB is a replica set (transactions need it, as for posting); the server clock is correct,
+  since `safeUntil` is compared with `now()` on the server.
+- Multi-instance risks: duplicated load, not duplicated expiry. A leader lock or a single job
+  process would be needed only for cost, and is out of scope.
+- Expiry delay: up to one interval (30 s) plus batch time. Any reader that offers listings to
+  others (Phase 5) must also treat `safeUntil ≤ now` as unavailable, so a stopped or slow sweeper
+  can never expose food past its safe time.
+
+### 47.5 Still unresolved (not decided by D17)
+
+1. Whether and when the sweeper runs in production (posting is closed, so nothing can come due).
+2. Read-time handling of `safeUntil ≤ now` for listings shown to others (required before Phase 5).
+3. Retention of expired and cancelled listings and their photos.
+4. The seed script for `food_safety_rule.created`: allowed by D17, still not built; rules stay
+   created through the admin API.
+5. Every other ADR-0015 §8 item (declaration, C2–C4 rules, D16, pilot blockers) is unchanged.
+
+**Files likely to change**, in order: `server/src/modules/audit/audit.constants.js`,
+`server/src/modules/audit/audit.service.js`, `server/src/modules/donations/expireOne.js`,
+`server/tests/integration/audit.service.test.js`, `server/tests/integration/donations.test.js`; then
+`server/src/jobs/sweeper.js` (new), `server/src/server.js`, possibly
+`server/src/modules/donations/expiryRunner.js`, `server/tests/unit/sweeper.test.js` (new),
+`server/tests/unit/expiryRunner.test.js`; then PHASE-4 §6–§7, this plan and the release-readiness
+report. No model, index or migration change.

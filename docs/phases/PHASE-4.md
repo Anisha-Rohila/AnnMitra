@@ -5,12 +5,15 @@ implementation exists on branch `phase-4` (see PHASE-4-PLAN §40–§42 and the 
 report); it is not authorised for pilot or production use.** Scope: ARCHITECTURE §13 row 4,
 REQUIREMENTS §5, ARCHITECTURE §6–§8. Decisions and the FSSAI research:
 [ADR-0015](../decisions/0015-phase-4-food-safety-and-donations.md) (proposed, revision 4), which
-is authoritative where the two differ. All items in ADR-0015 §8, except item 6, remain **owner
-approval pending**; its recommendations (reject P1, withdraw C1, hold C2–C4 inactive and
-unseeded, no declaration until legal review, D16, D17, all pilot blockers) are proposals only.
+is authoritative where the two differ. All items in ADR-0015 §8, except items 6 and 8, remain
+**owner approval pending**; its recommendations (reject P1, withdraw C1, hold C2–C4 inactive and
+unseeded, no declaration until legal review, D16, all pilot blockers) are proposals only.
 Approving this document is documentation approval, not legal approval or launch authorisation.
 After revision 4, the owner approved the Use-by cut-off `start_of_day` (2026-12-22, ADR-0015 §8
-item 6). Build order and file-level plan: [PHASE-4-PLAN.md](PHASE-4-PLAN.md).
+item 6), and D17 Option A (2026-12-24, ADR-0015 §8 item 8): `ip: 'system'`, with no actor, for
+exactly `admin.seeded`, `donation.expired` and `food_safety_rule.created`. D17 is approved but not
+implemented; no sweeper or expiry schedule exists (PHASE-4-PLAN §47). Build order and file-level
+plan: [PHASE-4-PLAN.md](PHASE-4-PLAN.md).
 
 ---
 
@@ -48,10 +51,12 @@ headers, `locationSchema`, SystemConfig (`pilot.*`), the client's `apiRequest`, 
 the Playwright stack with memory storage.
 
 **Changed:** `config/storage.js` gains a `namespace` (`documents` | `donation-photos`); the default
-stays `documents`, so Phase 3 behaviour is unchanged. `server.js` and `utils/shutdown.js` start
-and stop the sweeper. New audit entities (`donation`, `food_safety_rule`) and actions are added.
-`buildAuditEntry` accepts `ip: 'system'` for `donation.expired` and `food_safety_rule.created`
-only if ADR-0015 D17 is approved; every existing audit check is unchanged.
+stays `documents`, so Phase 3 behaviour is unchanged. `server.js` and `utils/shutdown.js` are
+to start and stop the sweeper (planned, not built; PHASE-4-PLAN §47). New audit entities
+(`donation`, `food_safety_rule`) and actions are added.
+`buildAuditEntry` is to accept `ip: 'system'` for `donation.expired` and
+`food_safety_rule.created`, and to reject any `'system'` entry that has an actor (ADR-0015 D17,
+approved 2026-12-24, Option A; not yet implemented); every other audit check is unchanged.
 
 ## 3. Data model
 
@@ -217,7 +222,7 @@ details `[{ path: 'data', code: 'DATA_TOO_LARGE' }]` before anything is processe
 client has a message for `DATA_TOO_LARGE` (and `UPLOAD_TIMEOUT`), but neither is shown yet:
 Post food has no submit path.
 
-## 7. Sweeper (`server/src/jobs/sweeper.js`)
+## 7. Sweeper (`server/src/jobs/sweeper.js`, planned, not built)
 
 - `createSweeper({ now, logger, intervalMs = 30_000, batchLimit = 100 })` with `start()`, `stop()`
   and `runOnce()`. Ticks never overlap; `stop()` waits for the running tick.
