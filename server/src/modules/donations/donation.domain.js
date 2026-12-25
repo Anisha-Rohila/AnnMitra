@@ -53,7 +53,8 @@ export function donorEligibility(user, organization = null) {
 
 /**
  * Whether a listed donation has passed its donor-declared use-by time. Expiry happens at
- * `safeUntil` exactly (PHASE-4 §7). Pure; the sweeper that would act on it needs ADR-0015 D17.
+ * `safeUntil` exactly (PHASE-4 §7). Pure. The sweeper that would act on it is not built (its
+ * audit entry is allowed by ADR-0015 D17).
  * @param {{ status?: string, safeUntil?: Date }} donation
  * @param {Date} now
  */

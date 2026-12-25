@@ -19,7 +19,7 @@ and food-safety approval, not engineering.
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | Implemented and tested locally           | Rule administration, safety check, donation create/list/read/cancel, photo pipeline, idempotency, wiring, Post food (closed), My listings, expiry functions, export and orphan-report functions |
 | Tested against a real external service   | None (Cloudinary, production MongoDB, SMTP and phone photos are untested)                                  |
-| Pending owner approval                   | Declaration wording, C2–C4 rules, D17, connecting Post food submit, retention periods, translations        |
+| Pending owner approval                   | Declaration wording, C2–C4 rules, connecting Post food submit, retention periods, translations             |
 | Not implemented (by decision)            | Expiry schedule, export route, orphan deletion, Phase 5 (offers, allocation, Socket.IO)                    |
 
 ## 2. Tests and actual results
@@ -149,7 +149,8 @@ database (refresh sessions are stored there, not signed with that secret).
 
 1. Declaration wording (after legal review).
 2. C2–C4 food-safety rules.
-3. D17 (request-less audit), before any expiry schedule.
+3. D17 (request-less audit): approved 2026-12-24 and implemented, steps 1 and 2 (§19, §20,
+   PHASE-4-PLAN §47). Still open: whether and when the sweeper runs (PHASE-4-PLAN §47.5).
 4. Connecting Post food's submit.
 5. Retention periods (accounts, donations, photos, IP addresses, orphans).
 6. Hindi and Punjabi translations of the Phase 4 text.
