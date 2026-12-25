@@ -372,17 +372,62 @@ describe('POST /donations', () => {
     const { token } = await signIn(app);
     const res = await post(app, token);
     expect(res.status).toBe(400);
-    expect(codesOf(res)).toContain('items.0:SAFETY_RULE_MISSING');
+    expect(codesOf(res)).toEqual(['items:SAFETY_RULE_MISSING']); // before admission, body unread
     expect(storage.files.size).toBe(0);
     expect(await Donation.countDocuments()).toBe(0);
   });
 
-  it('fails closed with the real (empty) declaration map', async () => {
+  it('with the real declaration map: 2026-12-v1 is accepted and stored on the listing', async () => {
     const { app } = build({ declarations: null });
     const { token } = await signIn(app);
-    const res = await post(app, token);
-    expect(codesOf(res)).toEqual(['declaration.version:DECLARATION_VERSION_INVALID']);
+    const data = payload();
+    data.declaration = { accepted: true, version: '2026-12-v1' };
+    const res = await post(app, token, { data });
+    expect(res.status).toBe(201);
+    const doc = await Donation.findById(res.body.donation.id).lean();
+    expect(doc.declaration.version).toBe('2026-12-v1');
+    expect(doc.declaration.acceptedAt.toISOString()).toBe(NOW.toISOString());
+  });
+
+  it.each([
+    ['a missing version', { accepted: true }, 'declaration.version:DECLARATION_VERSION_INVALID'],
+    [
+      'an empty version',
+      { accepted: true, version: '' },
+      'declaration.version:DECLARATION_VERSION_INVALID',
+    ],
+    [
+      'an unknown version',
+      { accepted: true, version: '2026-12-v2' },
+      'declaration.version:DECLARATION_VERSION_INVALID',
+    ],
+    [
+      'a test-fixture version',
+      { accepted: true, version: FIXTURE_VERSION },
+      'declaration.version:DECLARATION_VERSION_INVALID',
+    ],
+    [
+      'a non-string version',
+      { accepted: true, version: 1 },
+      'declaration.version:DECLARATION_VERSION_INVALID',
+    ],
+    [
+      'the current version not accepted',
+      { accepted: false, version: '2026-12-v1' },
+      'declaration.accepted:DECLARATION_REQUIRED',
+    ],
+    ['no declaration at all', undefined, 'declaration:DECLARATION_REQUIRED'],
+  ])('with the real declaration map: refuses %s, storing nothing', async (_, declaration, code) => {
+    const { app } = build({ declarations: null });
+    const { token } = await signIn(app);
+    const data = payload();
+    if (declaration === undefined) delete data.declaration;
+    else data.declaration = declaration;
+    const res = await post(app, token, { data });
+    expect(res.status).toBe(400);
+    expect(codesOf(res)).toEqual([code]);
     expect(await Donation.countDocuments()).toBe(0);
+    expect(storage.files.size).toBe(0);
   });
 
   it('refuses injected declaration versions in production', () => {
@@ -2513,6 +2558,88 @@ describe('process-wide photo limits (C1)', () => {
       );
       uploading.req.destroy();
       await vi.waitFor(() => expect(photoSlots.pendingByUser()).toEqual({}));
+    });
+
+    const NO_RULE = {
+      status: 400,
+      body: {
+        error: {
+          code: 'VALIDATION_ERROR',
+          details: [{ path: 'items', code: 'SAFETY_RULE_MISSING' }],
+        },
+      },
+    };
+
+    it('with the real declaration but no active rule, a post is refused before admission, its body unread', async () => {
+      rules = [];
+      const photoSlots = createPhotoSlots();
+      const { app } = build({ declarations: null, photoSlots });
+      const a = await signIn(app);
+      await listen(app);
+      const release = fillEveryPlace(photoSlots);
+      for (const key of [undefined, 'pre-key-no-rule']) {
+        const attempt = stalled(a.token, key);
+        const res = await within(attempt.response);
+        attempt.req.destroy();
+        expect(res).toEqual(NO_RULE);
+      }
+      release();
+      expectNotAdmitted(photoSlots);
+      await expectNothingStored();
+    });
+
+    it('a refusal for no active rule leaves every place free for another eligible post', async () => {
+      rules = [];
+      const photoSlots = createPhotoSlots();
+      const { app } = build({ declarations: null, photoSlots });
+      const [a, b] = [await signIn(app), await signIn(app)];
+      const data = payload();
+      data.declaration = { accepted: true, version: '2026-12-v1' };
+      for (let i = 0; i < 3; i += 1) {
+        const refused = await post(app, a.token, { data, key: `pre-key-free-${i}` });
+        expect([refused.status, refused.body]).toEqual([NO_RULE.status, NO_RULE.body]);
+      }
+      expect(photoSlots.stats()).toMatchObject({ pending: 0, active: 0, queued: 0 });
+      expect(photoSlots.pendingByUser()).toEqual({});
+      expect(processing.max).toBe(0);
+
+      // With an active rule the same declaration follows the normal posting path.
+      rules = [fixtureRule];
+      const accepted = await post(app, b.token, { data, key: 'pre-key-open' });
+      expect(accepted.status).toBe(201);
+      expect((await Donation.findById(accepted.body.donation.id)).declaration.version).toBe(
+        '2026-12-v1',
+      );
+      expect(photoSlots.pendingByUser()).toEqual({});
+    });
+
+    it('with no active rule, an existing listing still replays; a changed one gets 409, a new one is refused', async () => {
+      const photoSlots = createPhotoSlots();
+      const { app } = build({ declarations: null, photoSlots });
+      const a = await signIn(app);
+      const data = payload();
+      data.declaration = { accepted: true, version: '2026-12-v1' };
+      const first = await post(app, a.token, { data, key: 'pre-key-rule-replay' });
+      expect(first.status).toBe(201);
+      processing.max = 0;
+
+      rules = []; // the rule is no longer active
+      const replay = await post(app, a.token, { data, key: 'pre-key-rule-replay' });
+      expect([replay.status, replay.body.replayed, replay.body.donation.id]).toEqual([
+        200,
+        true,
+        first.body.donation.id,
+      ]);
+      const changed = await post(app, a.token, {
+        data: { ...data, notes: 'Something else' },
+        key: 'pre-key-rule-replay',
+      });
+      expect([changed.status, changed.body.error.code]).toEqual([409, 'IDEMPOTENCY_KEY_REUSED']);
+      const fresh = await post(app, a.token, { data, key: 'pre-key-rule-new' });
+      expect([fresh.status, fresh.body]).toEqual([NO_RULE.status, NO_RULE.body]);
+      expect(await Donation.countDocuments()).toBe(1);
+      expect(processing.max).toBe(0);
+      expect(photoSlots.pendingByUser()).toEqual({});
     });
 
     it('refuses an ineligible donor with 403 before admission, even when every place is taken', async () => {

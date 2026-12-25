@@ -44,8 +44,9 @@ import { inspectPhoto, photoCountError } from './photoValidation.js';
  *   patch 2, which is not applied (approval pending).
  * - `useByCutoff` is required, with no default, so the composition point states it: the approved
  *   value (ADR-0015 Q12, 2026-12-22) is `USE_BY_CUTOFF` in `donation.domain.js`.
- * - `declarationVersions` may be overridden only outside production; the shared map is empty,
- *   so every posting fails with `DECLARATION_VERSION_INVALID` (ADR-0015 D9).
+ * - `declarationVersions` may be overridden only outside production; the shared map holds
+ *   `2026-12-v1` (ADR-0015 D9, a college-project choice, not legal approval). Posting also needs
+ *   an active food-safety rule; with none, every new post is refused before admission.
  *
  * Expiry is not written here: `findDueForExpiry` is the read side; the write side is
  * `expireOne.js` (its audit entry is allowed by D17), still not wired or scheduled.
@@ -190,19 +191,26 @@ export function createDonationService({
   /**
    * Refuse a post that cannot succeed, before it is admitted and its body is read (PHASE-4 §6):
    * an ineligible donor (the rule `create` applies again once the body has arrived), or a new
-   * listing while posting is closed (no current declaration version), with the same 400
-   * `DECLARATION_VERSION_INVALID` that `create` gives. While posting is closed, only a retry
-   * whose key already has one of this donor's listings goes on, so that `create` can compare
-   * fingerprints and replay it or refuse it with 409.
+   * listing while posting is closed. Posting is closed while there is no current declaration
+   * version (400 `DECLARATION_VERSION_INVALID` on `declaration.version`, as `create` gives) or no
+   * active food-safety rule (400 `SAFETY_RULE_MISSING` on `items`: the body is unread, so no item
+   * can be named). Active rules are read only when a declaration version exists. While posting is
+   * closed, only a retry whose key already has one of this donor's listings goes on, so that
+   * `create` can compare fingerprints and replay it or refuse it with 409.
    */
   async function assertCanPost({ userId, idempotencyKey = null }) {
     const { user } = await assertEligible(userId);
-    if (currentDeclarationVersion(versions) !== null) return;
+    const hasDeclaration = currentDeclarationVersion(versions) !== null;
+    const hasActiveRule = hasDeclaration && (await activeRules()).length > 0;
+    if (hasActiveRule) return;
     if (idempotencyKey && (await Donation.exists({ donor: user._id, idempotencyKey }))) return;
-    throw validationError(
-      'declaration.version',
-      DONATION_VALIDATION_CODES.DECLARATION_VERSION_INVALID,
-    );
+    if (!hasDeclaration) {
+      throw validationError(
+        'declaration.version',
+        DONATION_VALIDATION_CODES.DECLARATION_VERSION_INVALID,
+      );
+    }
+    throw validationError('items', DONATION_VALIDATION_CODES.SAFETY_RULE_MISSING);
   }
 
   /**

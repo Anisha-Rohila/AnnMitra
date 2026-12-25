@@ -7,6 +7,7 @@ import { createApp } from '../../src/app.js';
 import { createMemoryStorage } from '../../src/config/storage.js';
 import { buildAuditEntry } from '../../src/modules/audit/audit.service.js';
 import { AuditLog } from '../../src/modules/audit/auditLog.model.js';
+import { FoodSafetyRule } from '../../src/modules/foodSafety/foodSafetyRule.model.js';
 import { Donation } from '../../src/modules/donations/donation.model.js';
 import { USE_BY_CUTOFF } from '../../src/modules/donations/donation.domain.js';
 
@@ -94,7 +95,7 @@ describe('patch 2: donation routes in app.js', () => {
     expect((await api(app, token).get('/donations/mine')).status).toBe(404);
   });
 
-  it('fails closed when mounted: the real declaration map is empty, so a valid post is refused', async () => {
+  it('fails closed when mounted: the real 2026-12-v1 declaration, but no active rule, so a valid post is refused', async () => {
     const d = deps();
     const app = createApp({ config: testConfig(), donations: d });
     const { token } = await signIn(app);
@@ -102,7 +103,7 @@ describe('patch 2: donation routes in app.js', () => {
     const res = await postDonation(app, token, validData());
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
-    expect(codesOf(res)).toEqual(['declaration.version:DECLARATION_VERSION_INVALID']);
+    expect(codesOf(res)).toEqual(['items:SAFETY_RULE_MISSING']);
     await expectNothingStored(d.photoStore);
   });
 
@@ -113,6 +114,9 @@ describe('patch 2: donation routes in app.js', () => {
       declarationVersions: { 'fixture-v1': 'Injected text' },
       nodeEnv: 'test',
     };
+    // An active rule in the in-memory test database (tests only), so the post gets past the
+    // check before admission and its declaration version is checked against the real map.
+    await FoodSafetyRule.collection.insertOne({ active: true });
     const app = createApp({ config: testConfig(), donations: d });
     const { token } = await signIn(app);
     const res = await postDonation(app, token, validData({ version: 'fixture-v1' }));
@@ -122,23 +126,23 @@ describe('patch 2: donation routes in app.js', () => {
   });
 
   it.each([
-    ['an unknown declaration version', {}, 'declaration.version:DECLARATION_VERSION_INVALID'],
+    ['an unknown declaration version', {}, 'items:SAFETY_RULE_MISSING'],
     [
       'a Use-by date already passed',
       { packaged: { useBy: istDate(-1) } },
-      'declaration.version:DECLARATION_VERSION_INVALID',
+      'items:SAFETY_RULE_MISSING',
     ],
     [
       'a label storage that does not match',
       { packaged: { labelStorage: 'refrigerated' } },
-      'declaration.version:DECLARATION_VERSION_INVALID',
+      'items:SAFETY_RULE_MISSING',
     ],
     [
       'Best Before only, no Use-by date',
       { packaged: { useBy: undefined, bestBefore: istDate(5) } },
-      // Posting is closed, so the post is refused before its body is read (PHASE-4 §6); the
-      // Use-by rule itself is tested with posting open in donations.test.js.
-      'declaration.version:DECLARATION_VERSION_INVALID',
+      // Posting is closed (no active rule), so the post is refused before its body is read
+      // (PHASE-4 §6); the Use-by rule itself is tested with posting open in donations.test.js.
+      'items:SAFETY_RULE_MISSING',
     ],
   ])(
     'refuses %s through app.js with an exact code, storing nothing',

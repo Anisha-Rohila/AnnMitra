@@ -283,7 +283,9 @@ decided; P3, P5–P10 can be decided alongside the ADR.
 
 > **Status update (2026-12-22, finding DOC3):** Phase 4 patch 2 was approved and applied on
 > 2026-12-22, and patch 7 mounts the donation routes in `server.js` (PHASE-4-PLAN §40–41). Real
-> donations still cannot exist: every post is refused until a declaration is approved and a
-> cited food-safety rule is active (ADR-0015 §8 items 4 and 5). Phase 5 code can therefore be
-> built and tested with test data once P1, P2 and P4 are decided, but it cannot run on real
-> donations until posting opens.
+> donations still cannot exist (updated 2026-12-25): the declaration `2026-12-v1` is set (Q13, a
+> college-project choice, not legal approval), but no cited food-safety rule is active (ADR-0015 §8
+> item 4), so every new post is refused with `SAFETY_RULE_MISSING` on `items` before admission; a
+> retry of an existing listing may replay or return 409. Phase 5 code can therefore be built and
+> tested with test data once P1, P2 and P4 are decided, but it cannot run on real donations until
+> posting opens.

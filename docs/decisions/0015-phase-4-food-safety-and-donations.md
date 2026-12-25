@@ -34,6 +34,14 @@
     The audit rule was **implemented 2026-12-24** (PHASE-4-PLAN §47.1); the sweeper, any expiry
     schedule and the seed script are not built or enabled (PHASE-4-PLAN §47). Not approved by this:
     posting, the declaration, any rule (C2–C4) or any other §8 item.
+  - **Q13 donor declaration (§8 item 5), owner decision 2026-12-25: `2026-12-v1` set for a
+    college-level academic project** (D9). This is the owner's choice of wording for a student
+    project. It is **not** legal approval, not qualified Indian food-law review and not FSSAI
+    certification, and AnnMitra makes no FSSAI compliance claim for it. Both posting gates stay
+    enforced on the server: a current declaration version and an active, cited food-safety rule.
+    No rule is active, so a new post is refused before admission with `SAFETY_RULE_MISSING` on
+    `items`, and Post food has no submit path. Not approved by this: any rule (C2–C4), activating
+    a rule, connecting Post food's submit, or any other §8 item.
   - **Patches 3, 7 and 6 (2026-12-22), applied in that order with the reviewed contents only:**
     client `Idempotency-Key` and donation API functions (3); `server.js` donation wiring with
     the private `donation-photos` store, `sharp` and `USE_BY_CUTOFF` (7); donor "My listings"
@@ -376,15 +384,33 @@ Per-field dictation for item name, notes and landmark only; Web Speech API in th
 locale; mic rendered only when the API exists; a privacy notice that speech may be sent to the
 browser vendor; no automatic form filling.
 
-### D9. Safety declaration — two options preserved, neither chosen (needs approval)
+### D9. Safety declaration — `2026-12-v1` set (college project, 2026-12-25); not legal approval
 
-Version id **`2026-12-v1` is reserved** for whichever text the owner approves. Until then no
-declaration version is current, and the server refuses every posting with
-`DECLARATION_VERSION_INVALID`. Neither text is published in the UI. Approved versions live in a
-frozen shared map (version id → text), which stays **empty** until an approval is recorded here;
-the current version is the map's newest entry, and none exists today. Tests pass a fixture version
-to the service inside the test process, as they do fixture rules (D1); no environment setting can
-supply a declaration.
+**Owner decision (2026-12-25, Q13).** For this college-level academic project, version
+**`2026-12-v1`** is the following text, exactly (SHA-256
+`dccc104a4e51e15e3ff720743fafb8b777c77c734edd26adc9b3c6fb190390bb`, pinned in
+`shared/tests/unit/donations-domain.test.js`):
+
+> I confirm that I am authorised to donate this food and that the information I have provided is
+> accurate to the best of my knowledge. I have handled, stored and packed the food hygienically.
+> The food has not been served, returned from a plate or knowingly contaminated. I have disclosed
+> its preparation time, storage conditions, ingredients and known allergens accurately. I
+> understand that AnnMitra records and guides food-safety checks but does not certify food as
+> safe. I remain responsible for the information and food I provide.
+
+It is not Option A or B below, which are kept as written. This is the owner's wording for a
+student project, **not** legal approval, qualified Indian food-law review or FSSAI
+certification; Q13, Q17 and Q19 remain open for any real pilot. The text lives in the frozen
+shared map (`shared/src/donations/declarations.js`); the current version is the map's newest
+entry. The donor sees the complete text before the acceptance checkbox, the listing stores the
+accepted version and time (`declaration.version`, `acceptedAt`), and the server refuses any
+other version with `DECLARATION_VERSION_INVALID`. Posting also needs an active, cited rule (D1):
+with none, a new post is refused before admission with `SAFETY_RULE_MISSING` on `items`. Tests
+pass a fixture version to the service inside the test process, as they do fixture rules (D1); no
+environment setting can supply a declaration.
+
+Original proposal (before 2026-12-25): version id `2026-12-v1` was reserved for whichever text
+the owner approved, and the shared map stayed empty until then.
 
 **Option A (owner's approved text, 2026-12-20, unchanged):**
 
@@ -558,7 +584,7 @@ means posting fails closed with `SAFETY_RULE_MISSING`.
 | C4  | `packaged_sealed` × `frozen`             | as C2                                  | as C2                                              | as C2                                                                                                                                                                                                                    | as C2                                                       | as C2                                                                                                                           | as C3. Many frozen products carry Best before only; those stay refused.                                                                                                                                                                              |
 
 **Operational effect:** with no approval, nothing can be posted. Under the §8 recommendations
-(C1 withdrawn, C2–C4 held, no declaration), nothing can be posted in any deployed environment;
+(C1 withdrawn, C2–C4 held), nothing can be posted in any deployed environment;
 only in-process test fixtures exercise posting. If C2–C4 are later approved and activated, sealed packaged
 food with a Use-by date can be posted before that date begins. Cooked food of any kind, rice, roti,
 sweets, dairy and produce cannot be posted. C1 would add only gravy dishes at room temperature
@@ -606,7 +632,8 @@ within 2 hours of preparation, and only after P1 and Q15 are resolved.
 
 ## 8. Approvals needed
 
-Owner decisions recorded in this table: item 6 (approved 2026-12-22) and item 8 (D17, Option A,
+Owner decisions recorded in this table: item 5 (declaration `2026-12-v1`, a college-project
+choice, 2026-12-25; not legal approval), item 6 (approved 2026-12-22) and item 8 (D17, Option A,
 approved 2026-12-24), each shown in its recommendation cell; see also the owner-decisions list at
 the top of this record. Every other row is **owner approval pending**, and its recommendation is a
 proposal, not a decision. Approving one item approves nothing beyond that row. "Evidence or review
@@ -619,7 +646,7 @@ be needed to relax the approved choice.
 | 2   | P1 category change         | approve (adds `cooked_gravy_dish`, `cooked_dry_dish`, removes `cooked_meal`) / reject (C1 withdrawn) | Reject; keep the approved category list                                                                | Q15, Q16, Q18 (legal) to reconsider                                | Final category list                                                |
 | 3   | C1                         | keep as blocked candidate / withdraw                                                                 | Withdraw                                                                                               | Q15, Q16, Q18 (legal)                                              | Nothing (cooked food stays refused either way)                     |
 | 4   | C2, C3, C4 (each)          | approve / reject / hold                                                                              | Hold all three; inactive and unseeded                                                                  | C2–C4: Q13 legal review, Q8/Q10 recheck; C3, C4 also Q20 cold chain | Any deployed posting                                               |
-| 5   | Declaration                | Option A / Option B / other text                                                                     | Neither approved or published until qualified Indian food-law review                                   | Q13, Q17, Q19 (legal)                                              | **Every** posting (`DECLARATION_VERSION_INVALID`)                  |
+| 5   | Declaration                | Option A / Option B / other text                                                                     | **Set (owner, 2026-12-25): `2026-12-v1`**, for a college-level academic project; not legal approval or FSSAI certification | Q13, Q17, Q19 (legal), before any real pilot                       | Posting also needs an active rule (none is active)                 |
 | 6   | Q12 Use-by cut-off         | start of the Use-by date / end of it | **Approved (owner, 2026-12-22): `start_of_day`**, 00:00 Asia/Kolkata at the start of the Use-by date | Only to relax it (legal or FSSAI clarification)                    | Final validator behaviour (already built this way)                 |
 | 7   | D16 rule administration    | approve / revise                                                                                     | Approve: inactive by default, separate activation, binding citation, approval reference, audit         | None                                                               | Rule administration and seeding design                             |
 | 8   | D17 audit system context   | approve / reject (seed script dropped; sweeper not built)                                     | **Approved (owner, 2026-12-24): Option A**, exactly `admin.seeded`, `donation.expired`, `food_safety_rule.created`, with no actor; audit rule implemented 2026-12-24, expiry not wired | None (changes approved Phase 1 audit behaviour)                    | Sweeper and seed script implementation                             |

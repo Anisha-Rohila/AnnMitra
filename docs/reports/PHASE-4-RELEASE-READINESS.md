@@ -9,17 +9,18 @@ run, no real Cloudinary account, no real MongoDB deployment, no real phone photo
 
 ## 1. Executive summary
 
-Phase 4 engineering is **ready for owner review**, not for a pilot or production. Donation
-routes are mounted (patch 7), but every post is refused (`DECLARATION_VERSION_INVALID`): no
-declaration is approved, no food-safety rule is active, and the Post food page has no submit
-path. All local checks pass under Node 22.24.0 and Node 26.15.1. What blocks posting is legal
-and food-safety approval, not engineering.
+Phase 4 engineering is **ready for owner review**, not for a pilot or production. Donation routes
+are mounted (patch 7), but every new post is refused (`SAFETY_RULE_MISSING` before admission; §21):
+the declaration `2026-12-v1` is set for this college project but not legally approved, no
+food-safety rule is active, and the Post food page has no submit path. All local checks pass under
+Node 22.24.0 and Node 26.15.1. What blocks posting is legal and food-safety approval, not
+engineering.
 
 | State                                    | Items                                                                                                    |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | Implemented and tested locally           | Rule administration, safety check, donation create/list/read/cancel, photo pipeline, idempotency, wiring, Post food (closed), My listings, expiry functions, export and orphan-report functions |
 | Tested against a real external service   | None (Cloudinary, production MongoDB, SMTP and phone photos are untested)                                  |
-| Pending owner approval                   | Declaration wording, C2–C4 rules, connecting Post food submit, retention periods, translations             |
+| Pending owner approval                   | C2–C4 rules, connecting Post food submit, retention periods, translations, legal review of the declaration |
 | Not implemented (by decision)            | Expiry schedule, export route, orphan deletion, Phase 5 (offers, allocation, Socket.IO)                    |
 
 ## 2. Tests and actual results
@@ -147,7 +148,8 @@ database (refresh sessions are stored there, not signed with that secret).
 
 ## 10. Owner decisions required
 
-1. Declaration wording (after legal review).
+1. Declaration wording: `2026-12-v1` set 2026-12-25 for this college project (§21); legal review
+   of it is still required before any real pilot.
 2. C2–C4 food-safety rules.
 3. D17 (request-less audit): approved 2026-12-24 and implemented, steps 1 and 2 (§19, §20,
    PHASE-4-PLAN §47). Still open: whether and when the sweeper runs (PHASE-4-PLAN §47.5).
@@ -305,3 +307,15 @@ script exists, and food posting stays closed (no declaration version). The sweep
 read-time expiry for Phase 5, retention and every other pending ADR-0015 §8 item remain separate
 decisions (PHASE-4-PLAN §47.3–§47.5). Release readiness is otherwise unchanged; this is not a
 pilot or production authorisation.
+
+## 21. Q13 declaration `2026-12-v1` (college project, 2026-12-25)
+
+For this college-level academic project the owner set the donor declaration `2026-12-v1` (ADR-0015
+D9, §8 item 5; PHASE-4-PLAN §48). It is not legal approval, qualified food-law review or FSSAI
+certification, and no FSSAI compliance is claimed. Both server gates stay enforced: a current
+declaration version and an active, cited food-safety rule. No rule is active, so a new post is
+refused before admission with `SAFETY_RULE_MISSING` on `items`, taking no upload place and reading
+nothing; Post food still has no submit path. This supersedes the declaration lines of §1 and §10
+item 1 for the wording only: Every new post is still refused; existing idempotency-key retries may
+replay or return 409. Legal review remains a pilot blocker (§10), and release readiness is otherwise
+unchanged.

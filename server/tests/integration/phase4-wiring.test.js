@@ -23,8 +23,8 @@ afterAll(() => stop());
 beforeEach(() => clearDatabase());
 
 /**
- * One of the donor's listings already stored under `key`. Posting is closed in the real app, so
- * only a retry of such a listing gets past the check before admission (PHASE-4 §6).
+ * One of the donor's listings already stored under `key`. Posting is closed in the real app (no
+ * active rule), so only a retry of such a listing gets past the check before admission (PHASE-4 §6).
  */
 const storedListing = (donor, key) =>
   Donation.collection.insertOne({ donor: donor._id, idempotencyKey: key, status: 'listed' });
@@ -108,10 +108,9 @@ describe('server.js donation wiring (prepared)', () => {
       .set('Authorization', `Bearer ${token}`)
       .field('data', JSON.stringify(validData()))
       .attach('photos', photo, 'p.jpg');
+    // The real 2026-12-v1 declaration exists, but no rule is active: refused before admission.
     expect(res.status).toBe(400);
-    expect(res.body.error.details).toEqual([
-      { path: 'declaration.version', code: 'DECLARATION_VERSION_INVALID' },
-    ]);
+    expect(res.body.error.details).toEqual([{ path: 'items', code: 'SAFETY_RULE_MISSING' }]);
     expect(await Donation.countDocuments()).toBe(0);
     expect(await AuditLog.countDocuments({ entity: 'donation' })).toBe(0);
     expect(deps.photoStore.files.size).toBe(0);

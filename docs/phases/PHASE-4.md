@@ -5,16 +5,19 @@ implementation is on `main`, merged from branch `phase-4` (see PHASE-4-PLAN §40
 release-readiness report); it is not authorised for pilot or production use.** Scope:
 ARCHITECTURE §13 row 4, REQUIREMENTS §5, ARCHITECTURE §6–§8. Decisions and the FSSAI research:
 [ADR-0015](../decisions/0015-phase-4-food-safety-and-donations.md) (proposed, revision 4), which
-is authoritative where the two differ. All items in ADR-0015 §8, except items 6 and 8, remain
+is authoritative where the two differ. All items in ADR-0015 §8, except items 5, 6 and 8, remain
 **owner approval pending**; its recommendations (reject P1, withdraw C1, hold C2–C4 inactive and
-unseeded, no declaration until legal review, D16, all pilot blockers) are proposals only.
+unseeded, D16, all pilot blockers) are proposals only.
 Approving this document is documentation approval, not legal approval or launch authorisation.
 After revision 4, the owner approved the Use-by cut-off `start_of_day` (2026-12-22, ADR-0015 §8
 item 6), and D17 Option A (2026-12-24, ADR-0015 §8 item 8): `ip: 'system'`, with no actor, for
 exactly `admin.seeded`, `donation.expired` and `food_safety_rule.created`. The audit rule is
 implemented (PHASE-4-PLAN §47.1); expiry is still not wired or scheduled, and no sweeper or seed
-script exists (PHASE-4-PLAN §47). Build order and file-level plan:
-[PHASE-4-PLAN.md](PHASE-4-PLAN.md).
+script exists (PHASE-4-PLAN §47). For this college-level academic project the owner set the donor
+declaration `2026-12-v1` (Q13, 2026-12-25, ADR-0015 §8 item 5, D9): not legal approval or FSSAI
+certification. Both posting gates stay enforced: a current declaration version and an active,
+cited rule. No rule is active, so posting stays closed (PHASE-4-PLAN §48). Build order and
+file-level plan: [PHASE-4-PLAN.md](PHASE-4-PLAN.md).
 
 ---
 
@@ -147,7 +150,7 @@ Conventions as in PHASE-1 §5 and PHASE-3 §2. "Donor writer" = `authenticate` +
 | Method and path                                | Auth                         | Request                                         | Success                                                                                                     | Errors                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ---------------------------------------------- | ---------------------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /food-safety-rules`                       | donor                        | none                                            | `200 { rules: [{ category, storage, basis, maxHours, citations: [{ source, provision }] }] }` (active only) |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `POST /donations`                              | donor writer, upload limiter | multipart: `data` (JSON ≤ 40 KiB), `photos` 1–4 | `201 { donation, serverTime }`                                                                              | 400 `VALIDATION_ERROR` (codes in §4 plus `ALLERGENS_REQUIRED`, `DECLARATION_REQUIRED`, `DECLARATION_VERSION_INVALID` — returned for every posting while no declaration version is approved, `OUTSIDE_SERVICE_AREA`, `PHOTOS_REQUIRED`, `PHOTO_LIMIT`, `DATA_TOO_LARGE` on `data`), `FILE_TOO_LARGE`, `FILE_TYPE_NOT_ALLOWED`, `PHOTO_HEIC_NOT_SUPPORTED`, `IMAGE_INVALID`, `UPLOAD_TIMEOUT`; 403 `ORGANIZATION_NOT_VERIFIED`; 429 `RATE_LIMITED` (the donor already has 2 posts in progress); 503 `STORAGE_UNAVAILABLE` |
+| `POST /donations`                              | donor writer, upload limiter | multipart: `data` (JSON ≤ 40 KiB), `photos` 1–4 | `201 { donation, serverTime }`                                                                              | 400 `VALIDATION_ERROR` (codes in §4 plus `ALLERGENS_REQUIRED`, `DECLARATION_REQUIRED`, `DECLARATION_VERSION_INVALID` (no valid version), `SAFETY_RULE_MISSING` on `items` before admission, `OUTSIDE_SERVICE_AREA`, `PHOTOS_REQUIRED`, `PHOTO_LIMIT`, `DATA_TOO_LARGE` on `data`), `FILE_TOO_LARGE`, `FILE_TYPE_NOT_ALLOWED`, `PHOTO_HEIC_NOT_SUPPORTED`, `IMAGE_INVALID`, `UPLOAD_TIMEOUT`; 403 `ORGANIZATION_NOT_VERIFIED`; 429 `RATE_LIMITED` (the donor already has 2 posts in progress); 503 `STORAGE_UNAVAILABLE` |
 | `GET /donations/mine`                          | donor                        | query `status`, `page`                          | `200 { items, total, page, pageSize: 20, serverTime }`, newest first                                        | 400 `STATUS_INVALID`, `PAGE_INVALID`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `GET /donations/:id`                           | donor (owner) or admin       | none                                            | `200 { donation, serverTime }`                                                                              | 404 `NOT_FOUND` (also for other donors' donations)                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `POST /donations/:id/cancel`                   | donor writer (owner)         | `{ reason? }`                                   | `200 { donation, serverTime }`                                                                              | 404; 409 `DONATION_STATE_CONFLICT`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -175,14 +178,17 @@ shared processing slot → store photos → transaction (insert donation + audit
 → on any failure after storing, delete the stored photos (as Phase 3 does for documents).
 
 Before admission: once the donor's role, verified email, upload limit and `Idempotency-Key` are
-checked, a post that cannot succeed is refused before it is admitted or its body is read, and
-takes no place. An ineligible donor (the same rule as on posting: suspended, or a linked food
-business that is not verified) gets 403, even when the server is full. While
-posting is closed (no current declaration version), a post without a key, or with a key that has
-none of this donor's listings, gets the same 400 `DECLARATION_VERSION_INVALID` as before, ahead
-of any body or schema check. Only a retry whose key already has one of the donor's listings goes
-on to admission, so that its fingerprint can be compared. A database failure in this step is a
-500 before the upload. Eligibility is checked again once the body has arrived.
+checked, a post that cannot succeed is refused before it is admitted or its body is read, and takes
+no place. An ineligible donor (the same rule as on posting: suspended, or a linked food business
+that is not verified) gets 403, even when the server is full. While posting is closed, a post
+without a key, or with a key that has none of this donor's listings, is refused with 400 ahead of
+any body or schema check: `DECLARATION_VERSION_INVALID` on `declaration.version` when there is no
+current declaration version, otherwise `SAFETY_RULE_MISSING` on `items` when no food-safety rule is
+active (the body is unread, so no item is named; active rules are read only when a declaration
+version exists). Today the declaration `2026-12-v1` exists and no rule is active, so the second
+applies. Only a retry whose key already has one of the donor's listings goes on to admission, so
+that its fingerprint can be compared. A database failure in this step is a 500 before the upload.
+Eligibility is checked again once the body has arrived.
 
 Admission: at most 6 posts per API process may be in progress at once, from admission until the
 response is over and the post's work has ended, and at most 2 of them from one donor
@@ -256,7 +262,7 @@ safeUntil: { $lte: now() } }, { status: 'expired', expiredAt })` plus audit `don
 - Navigation: donor gets "Post food" and "My donations"; admin gets "Food safety rules". The donor
   dashboard card shows active listings, or an empty state. No fake data.
 - English strings for every new server code, worded per ADR-0015 D15; Hindi and Punjabi stay
-  drafts. The declaration text is not shipped in any locale until the owner approves a version.
+  drafts. The declaration `2026-12-v1` is in English only, in shared code (ADR-0015 D9).
 
 ## 9. Security and privacy
 
@@ -365,15 +371,15 @@ end-to-end 7) plus the new tests.
 
 ## 14. Known limitations (expected at approval)
 
-- Under the ADR-0015 §8 recommendations (C1 withdrawn, C2–C4 held, no declaration), **nothing can
-  be posted in any deployed environment**. If C2–C4 are later approved and activated, sealed
-  packaged food with a Use-by date is the only postable food. Cooked meals, rice, roti/bread,
-  sweets, unpackaged dairy, raw produce, hot-held, chilled or frozen cooked food, Best-Before-only
-  and date-exempt items stay refused.
-- Legal questions Q13, Q15–Q17 and Q19 (ADR-0015 §6) are open. **Legal review is a CEC Landran
+- Under the ADR-0015 §8 recommendations (C1 withdrawn, C2–C4 held), **nothing can be posted in any
+  deployed environment**: the declaration `2026-12-v1` exists, but no rule is active. If C2–C4 are
+  later approved and activated, sealed packaged food with a Use-by date is the only postable food.
+  Cooked meals, rice, roti/bread, sweets, unpackaged dairy, raw produce, hot-held, chilled or frozen
+  cooked food, Best-Before-only and date-exempt items stay refused.
+- Legal questions Q13, Q15–Q17 and Q19 (ADR-0015 §6) are open; `2026-12-v1` is a college-project
+  choice, not an answer to Q13. **Legal review is a CEC Landran
   pilot blocker** (ADR-0015 §7), together with the amendment rechecks (Q8, Q10).
-- Until the owner approves a declaration version and at least one rule, no listing can be posted
-  in any deployed environment.
+- Until at least one rule is active, no listing can be posted in any deployed environment.
 - Rule changes are not retroactive; Phase 5 must re-check listings before each offer (ADR-0015 D13).
 - Photos share the Cloudinary live-test gap of ADR-0014; ClamAV remains a Phase 11 blocker.
 - Web Speech is unavailable in some browsers and sends audio to the browser vendor.
@@ -407,7 +413,7 @@ once items 1 and 7 of ADR-0015 §8 are approved; the sweeper and seed script als
 | API contracts and error codes | §6, §4           | All routes and codes                                                          | —                                                                                            |
 | RBAC and ownership            | §6, §9           | Donor writer, owner-or-admin reads, admin rules, 404 for others               | —                                                                                            |
 | Photo validation, `sharp`     | §6, §9, ADR D5   | Byte sniffing, HEIC refusal, re-encode, metadata removal, private namespace   | Production: ADR-0014 ClamAV and live Cloudinary (Phase 11)                                   |
-| Donor declaration             | ADR D9           | Checkbox, version stored, empty-map refusal, hash test with a fixture version | Real text: §8 item 5 after legal review (Q13, Q17, Q19)                                      |
+| Donor declaration             | ADR D9           | `2026-12-v1` (college project), text shown first, version stored, hash pinned | Legal review of the text before any real pilot (Q13, Q17, Q19)                               |
 | Expiry and dates              | §4, §7, ADR D10  | Cut-off as injected policy (PLAN §7.2), Best Before ignored, countdown        | Cut-off `start_of_day` approved 2026-12-22 (§8 item 6); sweeper audit needs item 8 (D17)     |
 | Rule administration           | §6, §10, ADR D16 | Inactive create, versions, activation with citation and approval reference    | Any real rule: §8 item 4 (C2–C4 recommended hold); seed script needs item 8                  |
 | Audit logging                 | §9, ADR D17      | All actions with request context                                              | `ip: 'system'` actions need item 8                                                           |

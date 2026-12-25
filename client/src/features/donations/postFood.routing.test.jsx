@@ -7,7 +7,8 @@ import { mockApi, publicConfig, signedOutRefresh, userFixture } from '../../test
 import { navigationFor } from '../../components/layout/navigation.js';
 import { axeViolations } from '../../test/axe.js';
 import { PostFoodPage, POST_FOOD_LABELS, approvedDeclaration } from './PostFoodPage.jsx';
-import { FORM_LABELS, messageFor } from './copy.js';
+import { FORM_LABELS } from './copy.js';
+import { DECLARATION_VERSIONS } from '@annmitra/shared';
 
 /* Donor Post food route (owner-approved 2026-12-22): routed, but permanently fail-closed. */
 
@@ -29,7 +30,8 @@ describe('Post food route (fail-closed)', { timeout: 20_000 }, () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: POST_FOOD_LABELS.title }),
     ).toBeInTheDocument();
-    expect(await screen.findByText(messageFor('DECLARATION_VERSION_INVALID'))).toBeInTheDocument();
+    // The 2026-12-v1 declaration exists; with no active rule the form says so and stays closed.
+    expect(await screen.findByText(FORM_LABELS.noRules)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: FORM_LABELS.post })).toBeDisabled();
     expect(calls.some((c) => c.path === '/food-safety-rules')).toBe(true);
     expect(calls.some(isPost)).toBe(false);
@@ -144,7 +146,28 @@ describe('PostFoodPage states', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('uses only the shared (empty) declaration map: no declaration in production', () => {
-    expect(approvedDeclaration()).toBeNull();
+  it('uses only the shared declaration map: 2026-12-v1 with its complete text', () => {
+    const declaration = approvedDeclaration();
+    expect(declaration.version).toBe('2026-12-v1');
+    expect(declaration.text).toBe(DECLARATION_VERSIONS['2026-12-v1']);
+    expect(declaration.text).toMatch(/^I confirm that I am authorised to donate this food/);
+    expect(declaration.text).toMatch(
+      /I remain responsible for the information and food I provide\.$/,
+    );
+  });
+
+  it('shows the complete 2026-12-v1 declaration before its checkbox, and still cannot post', async () => {
+    const api = {
+      fetchActiveRules: vi.fn(async () => [
+        { category: 'packaged_sealed', storage: 'room_temperature' },
+      ]),
+    };
+    page(api, DECLARATION_VERSIONS);
+    const text = await screen.findByText(DECLARATION_VERSIONS['2026-12-v1']);
+    const checkbox = screen.getByRole('checkbox', { name: FORM_LABELS.acceptDeclaration });
+    // The whole text comes before the checkbox in document order.
+    expect(text.compareDocumentPosition(checkbox) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText(FORM_LABELS.notConnected)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: FORM_LABELS.post })).toBeDisabled();
   });
 });

@@ -19,7 +19,7 @@ Status: **review only.** No Phase 5 code exists and none was written. Companion 
 
 | Item                        | Limitation                                                                                                          |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Real donations              | None can exist: every post is refused (`DECLARATION_VERSION_INVALID`); Post food has no submit path                 |
+| Real donations              | None can exist: no rule is active, so new posts get `SAFETY_RULE_MISSING` before admission; no submit path          |
 | Expiry runner               | Built and tested, **not scheduled**; the Phase 1 audit service refuses request-less writes (D17 pending)            |
 | Donor export, orphan report | Service functions only, not mounted; report-only, no deletion                                                       |
 | Donation photos             | Private `donation-photos` store; Cloudinary path never exercised against a real account; real phone photos untested |

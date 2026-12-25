@@ -262,7 +262,8 @@ export function createDonationRouter({
       next();
     },
     // Before admission and the body: an ineligible donor, or a new listing while posting is
-    // closed, is refused without taking a place (PHASE-4 §6).
+    // closed (no declaration version or no active rule), is refused without taking a place
+    // (PHASE-4 §6).
     async (req, res, next) => {
       await donations.assertCanPost({
         userId: req.auth.userId,

@@ -22,9 +22,10 @@ export function approvedDeclaration(versions = DECLARATION_VERSIONS) {
 /**
  * Donor "Post food" page (owner-approved 2026-12-22, permanently fail-closed). It reads the
  * active rules (`GET /food-safety-rules`) and the approved declaration from shared code, and
- * passes **no** `onSubmit`: no posting API is wired in this tree (patch 3 and the `server.js`
- * wiring are pending), so the form can be explored but never sent. Even once wired, the server
- * refuses every post without an approved declaration and an active, cited rule.
+ * passes **no** `onSubmit`, so the form can be explored but never sent. The shared map holds
+ * declaration `2026-12-v1` (ADR-0015 D9, a college-project choice, not legal approval), shown in
+ * full before its checkbox. The server still refuses every post without that declaration and an
+ * active, cited rule; none is active.
  *
  * @param {{ api?: Pick<typeof rulesApi, 'fetchActiveRules'>, declarations?: object }} props
  */

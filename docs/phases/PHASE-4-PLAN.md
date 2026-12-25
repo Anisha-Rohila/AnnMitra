@@ -590,7 +590,7 @@ prefix so a real mount can never shadow them.
 
 | #   | Criterion (short)                                                          | Status      | Evidence / gap                                                                    |
 | --- | -------------------------------------------------------------------------- | ----------- | --------------------------------------------------------------------------------- |
-| 1   | Docs approved; nothing unapproved seeded/active                            | Met         | No seed, no rule, empty declaration map                                           |
+| 1   | Docs approved; nothing unapproved seeded/active                            | Met         | No seed, no rule; declaration `2026-12-v1` set 2026-12-25 (Q13, §48)              |
 | 2   | Posting with fixtures; refusals by role/state                              | Met (tests) | `donations.test.js` through the isolated router; real mount is patch 2            |
 | 3   | Server refusals (rules, dates, packaged, photos)                           | Partial     | All tested; undecodable image refused by real `sharp` (unit); live route: patch 2 |
 | 4   | No metadata; keys private; owner/admin only                                | Partial     | Keys and access tested; metadata removal by real `sharp` (unit); live: patch 2    |
@@ -628,7 +628,7 @@ example of an unknown entity), which criterion 10 must then record.
 
 | Blocked work                               | Needs                                                                                                                                                                                |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Donation routes live (patch 2)             | Done: patches 2 and 5 applied 2026-12-22; `server.js` wired by patch 7 (§41). The routes are mounted; every post is refused (no approved declaration)                                |
+| Donation routes live (patch 2)             | Done: patches 2 and 5 applied 2026-12-22; `server.js` wired by patch 7 (§41). Mounted; each new post gets `SAFETY_RULE_MISSING` (no active rule, §48); key retries replay or get 409 |
 | Real photo processing, metadata removal    | `sharp` installed (§33); storage `namespace` is patch 5; wired by patch 7 (`createDonationDependencies`, §41). It runs only for a post that passes every check, which none can today |
 | Any posting in production                  | §8 items 4–5 (declaration text after legal review; categories), an active rule                                                                                                       |
 | Client posting with `Idempotency-Key`      | Patch 3 applied 2026-12-22 (§41): the client functions exist, but Post food passes no `onSubmit`, so the Post food page does not call them; connecting it needs owner approval       |
@@ -2129,3 +2129,37 @@ Already built (`expireOne.js`): inside one transaction, a conditional `findOneAn
 `server/src/modules/donations/expiryRunner.js`, `server/tests/unit/sweeper.test.js` (new),
 `server/tests/unit/expiryRunner.test.js`; then PHASE-4 §6–§7, this plan and the release-readiness
 report. No model, index or migration change.
+
+## 48. Q13: donor declaration `2026-12-v1` (college project, 2026-12-25)
+
+**Owner decision (2026-12-25).** For this college-level academic project the owner set the donor
+declaration text as version `2026-12-v1` (ADR-0015 D9, §8 item 5). It is **not** legal approval,
+qualified Indian food-law review or FSSAI certification, and AnnMitra claims no FSSAI compliance
+for it; Q13, Q17 and Q19 stay open for any real pilot.
+
+**Implemented:**
+
+- `shared/src/donations/declarations.js`: `2026-12-v1` with the exact text, in the frozen map; its
+  SHA-256 is pinned in `shared/tests/unit/donations-domain.test.js`.
+- The listing already stores the accepted version and time (`declaration.version`, `acceptedAt`),
+  and `DonationForm` already shows the complete text before the acceptance checkbox: no model or
+  form change.
+- `assertCanPost` (`donation.service.js`) keeps posting closed before admission. With no current
+  declaration version it refuses with `DECLARATION_VERSION_INVALID` on `declaration.version`, as
+  before. With a declaration but no active food-safety rule it now refuses with
+  `SAFETY_RULE_MISSING` on `items` (the body is unread, so no item is named), so a new post still
+  takes no upload place and nothing is read, decoded or stored. Active rules are read only when a
+  declaration version exists. A retry of one of the donor's existing listings still goes on, as in
+  §45. Without this, adding a declaration would have let every eligible post be admitted and read
+  before the rule check refused it, reopening Finding 2 while posting is closed.
+
+**Tests:** the pinned hash and the real map (shared); with the real map, `2026-12-v1` accepted and
+stored, and missing, empty, unknown, fixture, non-string, unaccepted and absent declarations
+refused with their exact codes; with no active rule, refusal before admission with the body
+unread, every place left free, replay of an existing listing and 409 for a changed one; with an
+active rule, the normal posting path (`donations.test.js`, `phase4-patch2`, `phase4-wiring`); the
+full text before the checkbox on Post food (`postFood.routing.test.jsx`).
+
+**Still closed:** no food-safety rule is active, Post food has no submit path, and no expiry
+schedule or sweeper exists. Both server gates stay enforced: a current declaration version and an
+active, cited rule.

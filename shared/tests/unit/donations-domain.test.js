@@ -98,18 +98,44 @@ describe('donation transitions (PHASE-4 §5)', () => {
 });
 
 /**
- * SHA-256 of every approved declaration text (ADR-0015 D9). Empty: no text is approved
- * (ADR-0015 §8 item 5). Adding a version without pinning its hash here fails this test.
+ * SHA-256 of every recorded declaration text (ADR-0015 D9). `2026-12-v1` is the owner-chosen
+ * Q13 text (college project, 2026-12-25; not legal approval). Adding or changing a version
+ * without pinning its hash here fails this test.
  */
-const PINNED_DECLARATION_HASHES = Object.freeze({});
+const PINNED_DECLARATION_HASHES = Object.freeze({
+  '2026-12-v1': 'dccc104a4e51e15e3ff720743fafb8b777c77c734edd26adc9b3c6fb190390bb',
+});
 
 describe('declaration versions (ADR-0015 D9)', () => {
-  it('has no approved version, so every posting is refused', () => {
-    expect(DECLARATION_VERSIONS).toEqual({});
+  it('has exactly one version, 2026-12-v1, which is current, in a frozen map', () => {
+    expect(Object.keys(DECLARATION_VERSIONS)).toEqual(['2026-12-v1']);
     expect(Object.isFrozen(DECLARATION_VERSIONS)).toBe(true);
-    expect(currentDeclarationVersion()).toBeNull();
-    expect(isCurrentDeclarationVersion('2026-12-v1')).toBe(false);
-    expect(isCurrentDeclarationVersion(undefined)).toBe(false);
+    expect(currentDeclarationVersion()).toBe('2026-12-v1');
+  });
+
+  it('holds the Q13 text as one exact paragraph, making no certification claim', () => {
+    const text = DECLARATION_VERSIONS['2026-12-v1'];
+    expect(text.startsWith('I confirm that I am authorised to donate this food')).toBe(true);
+    expect(text.endsWith('I remain responsible for the information and food I provide.')).toBe(
+      true,
+    );
+    expect(text).toContain('does not certify food as safe');
+    expect(text).not.toMatch(/\n|FSSAI|certified|legally approved/i);
+  });
+
+  it.each([
+    ['the current version', '2026-12-v1', true],
+    ['a missing version', undefined, false],
+    ['null', null, false],
+    ['an empty string', '', false],
+    ['an unknown version', '2026-12-v2', false],
+    ['a near miss (case)', '2026-12-V1', false],
+    ['a near miss (spacing)', ' 2026-12-v1', false],
+    ['the text instead of the id', 'I confirm that I am authorised to donate this food', false],
+    ['a prototype key', 'toString', false],
+    ['a non-string', 1, false],
+  ])('accepts only the current version: %s', (_, version, expected) => {
+    expect(isCurrentDeclarationVersion(version)).toBe(expected);
   });
 
   it('pins the hash of every approved text', () => {
