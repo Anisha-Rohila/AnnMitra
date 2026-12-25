@@ -1045,7 +1045,7 @@ describe('authentication and authorisation on every route (Phase 4 review)', () 
   });
 });
 
-describe('expiry write side, prepared for D17 (not wired, not scheduled)', () => {
+describe('expiry write side, D17 (not wired, not scheduled)', () => {
   const PAST = new Date('2026-12-21T05:00:00.000Z');
 
   async function overdue(app, token, count = 1) {
@@ -1058,12 +1058,57 @@ describe('expiry write side, prepared for D17 (not wired, not scheduled)', () =>
     return ids;
   }
 
-  it('is refused by the approved Phase 1 audit service: nothing expires, nothing is logged', async () => {
+  it('with the real audit service: expires once, with one system entry and no actor', async () => {
     const { app } = build();
     const { token } = await signIn(app);
     const [id] = await overdue(app, token);
     const before = await AuditLog.countDocuments();
-    await expect(createExpireOne({ audit: recordAudit })(id, NOW)).rejects.toThrow();
+    const expireOne = createExpireOne({ audit: recordAudit });
+    expect(await expireOne(id, NOW)).toBe(true);
+    expect(await expireOne(id, NOW)).toBe(false);
+    expect((await Donation.findById(id)).status).toBe('expired');
+    expect(await AuditLog.countDocuments()).toBe(before + 1);
+    const entries = await AuditLog.find({ action: 'donation.expired' }).lean();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      entity: 'donation',
+      entityId: String(id),
+      ip: 'system',
+      before: { status: 'listed' },
+      after: { status: 'expired' },
+    });
+    expect(entries[0]).not.toHaveProperty('actor');
+  });
+
+  it('with the real audit service: a failure after the audit write rolls both back', async () => {
+    const { app } = build();
+    const { token } = await signIn(app);
+    const [id] = await overdue(app, token);
+    const before = await AuditLog.countDocuments();
+    const failAfterWrite = async (entry, options) => {
+      await recordAudit(entry, options);
+      throw new Error('failure after the audit write');
+    };
+    await expect(createExpireOne({ audit: failAfterWrite })(id, NOW)).rejects.toThrow(
+      'failure after the audit write',
+    );
+    expect((await Donation.findById(id)).status).toBe('listed');
+    expect(await AuditLog.countDocuments()).toBe(before);
+    expect(await createExpireOne({ audit: recordAudit })(id, NOW)).toBe(true);
+    expect(await AuditLog.countDocuments({ action: 'donation.expired' })).toBe(1);
+  });
+
+  it('with the real audit service: an entry with an actor is refused and rolled back', async () => {
+    const { app } = build();
+    const { token } = await signIn(app);
+    const [id] = await overdue(app, token);
+    const before = await AuditLog.countDocuments();
+    const withActor = (entry, options) =>
+      recordAudit({ ...entry, actor: new mongoose.Types.ObjectId() }, options);
+    await expect(createExpireOne({ audit: withActor })(id, NOW)).rejects.toMatchObject({
+      name: 'InvalidAuditEntryError',
+      reason: 'SYSTEM_ACTOR_NOT_ALLOWED',
+    });
     expect((await Donation.findById(id)).status).toBe('listed');
     expect(await AuditLog.countDocuments()).toBe(before);
   });

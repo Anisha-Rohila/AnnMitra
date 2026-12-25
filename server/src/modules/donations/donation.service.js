@@ -48,7 +48,7 @@ import { inspectPhoto, photoCountError } from './photoValidation.js';
  *   so every posting fails with `DECLARATION_VERSION_INVALID` (ADR-0015 D9).
  *
  * Expiry is not written here: `findDueForExpiry` is the read side; the write side is
- * `expireOne.js`, prepared but unusable until D17 allows its request-less audit entry.
+ * `expireOne.js` (its audit entry is allowed by D17), still not wired or scheduled.
  */
 
 export const DONATION_AUDIT = Object.freeze({

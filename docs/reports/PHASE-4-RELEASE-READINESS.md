@@ -287,3 +287,20 @@ approval only: the audit service is unchanged, automatic expiry still cannot wri
 and no sweeper, expiry schedule or seed script exists or is enabled. Implementation plan and the
 remaining decisions (when the sweeper runs, read-time expiry for Phase 5, retention): PHASE-4-PLAN
 §47. Release readiness is otherwise unchanged; every post is still refused.
+
+## 20. D17 audit rule implemented; expiry still not wired (2026-12-24)
+
+The D17 audit rule is implemented as PHASE-4-PLAN §47.1, superseding "the audit service is
+unchanged" in §19. `buildAuditEntry` accepts `ip: 'system'` for exactly `admin.seeded`,
+`donation.expired` and `food_safety_rule.created`, only with no actor; such an entry with an actor
+is rejected with `SYSTEM_ACTOR_NOT_ALLOWED`, every other action still gets `INVALID_IP` for
+`'system'`, and real client IPs behave as before. `expireOne` now writes its `donation.expired`
+entry through the real audit service, and an audit failure rolls the expiry back. Six files
+changed: `audit.constants.js`, `audit.service.js`, `expireOne.js`, `donation.service.js` (comment
+only), `audit.service.test.js` and `donations.test.js`.
+
+Expiry is still not wired or scheduled: no sweeper exists and nothing calls `expireOne`. No seed
+script exists, and food posting stays closed (no declaration version). The sweeper, its schedule,
+read-time expiry for Phase 5, retention and every other pending ADR-0015 §8 item remain separate
+decisions (PHASE-4-PLAN §47.3–§47.5). Release readiness is otherwise unchanged; this is not a
+pilot or production authorisation.

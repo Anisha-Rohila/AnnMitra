@@ -1997,13 +1997,21 @@ IPv4 or IPv6 client address; no "system" user or loopback IP (option D stays rej
 clarification (2026-12-24): an entry with `ip: 'system'` must have no actor, for all three
 actions; one that supplies an actor is rejected.
 
-**Status: approved, not implemented.** As of `344c46b` the audit service still accepts `'system'`
-only for `admin.seeded` (`audit.service.js:78-81`), `donation.expired` is not an audit action,
-`expireOne` is refused by the real audit service, and no sweeper, schedule or seed script exists.
-Nothing below is built, and nothing is to be enabled until each step is separately approved.
-Posting stays refused (no declaration version), so no listing can come due in production.
+**Status (2026-12-24): step 1 implemented; steps 2–3 not done.** Step 1 (§47.1) is built as
+planned: `AUDIT_ACTIONS.DONATION_EXPIRED` and the frozen `AUDIT_SYSTEM_IP_ACTIONS` in
+`audit.constants.js`; in `buildAuditEntry`, `'system'` for exactly the three actions, and
+`SYSTEM_ACTOR_NOT_ALLOWED` (field `actor`) when such an entry has an actor, checked after the IP,
+in the precedence of §47.1; `expireOne` uses `AUDIT_ACTIONS.DONATION_EXPIRED` and
+`AUDIT_SYSTEM_IP`, and its `DONATION_EXPIRED_ACTION` alias is removed. Tests:
+`audit.service.test.js` (the `'system'` block, and the former line-69 test, which now uses a
+real IP) and `donations.test.js` (the former line-1061 test now expects success). Of step 2's
+real-audit tests, single expiry and rollback are added, plus refusal of an expiry entry with an
+actor; the concurrency and cancel-race tests still use the test writer. **Expiry is still not
+wired or scheduled:** no sweeper exists and nothing calls `expireOne`. No seed script exists.
+Nothing else is to be enabled until each step is separately approved. Posting stays refused (no
+declaration version), so no listing can come due in production.
 
-### 47.1 Step 1: the allowlist (Phase 1 audit change)
+### 47.1 Step 1: the allowlist (Phase 1 audit change; implemented 2026-12-24)
 
 - `audit.constants.js`: add `DONATION_EXPIRED: 'donation.expired'`, and export
   `AUDIT_SYSTEM_IP_ACTIONS`, a frozen array (`Object.freeze([...])`) of exactly the three actions

@@ -30,10 +30,10 @@
     `admin.seeded` (unchanged), `donation.expired` and `food_safety_rule.created`. Every other
     action still needs a valid IPv4 or IPv6 client address. No "system" user and no loopback IP.
     Owner clarification (2026-12-24): a `'system'` entry must have no actor; `buildAuditEntry` is to
-    reject one that has an actor, for each of the three actions. This approves the audit rule only:
-    it is **not implemented**, and the sweeper, any expiry schedule and the seed script are not
-    built or enabled (PHASE-4-PLAN §47). Not approved by this: posting, the declaration, any rule
-    (C2–C4) or any other §8 item.
+    reject one that has an actor, for each of the three actions. This approves the audit rule only.
+    The audit rule was **implemented 2026-12-24** (PHASE-4-PLAN §47.1); the sweeper, any expiry
+    schedule and the seed script are not built or enabled (PHASE-4-PLAN §47). Not approved by this:
+    posting, the declaration, any rule (C2–C4) or any other §8 item.
   - **Patches 3, 7 and 6 (2026-12-22), applied in that order with the reviewed contents only:**
     client `Idempotency-Key` and donation API functions (3); `server.js` donation wiring with
     the private `donation-photos` store, `sharp` and `USE_BY_CUTOFF` (7); donor "My listings"
@@ -367,7 +367,8 @@ cancelled.
 
 `listed → cancelled` (owner) and `listed → expired` (sweeper), both final in Phase 4, through the
 shared state-machine helper with an audit entry in the same transaction. The sweeper's entry has no
-request and needs D17 (approved 2026-12-24, Option A; not yet implemented).
+request and needs D17 (approved 2026-12-24, Option A; audit rule implemented, expiry not yet wired
+or scheduled).
 
 ### D8. Voice input (approved)
 
@@ -493,7 +494,7 @@ forbidden phrases.
   a separate admin action. Its data file is empty until an approval is recorded here; with no
   approved rule it inserts nothing. Creating, seeding or approving a rule never activates it.
 
-### D17. Audit entries without an HTTP request (approved 2026-12-24, Option A; not implemented)
+### D17. Audit entries without an HTTP request (approved 2026-12-24, Option A; audit rule in place)
 
 The approved audit service ([PHASE-1.md](../phases/PHASE-1.md) §6;
 `server/src/modules/audit/audit.service.js`, `AUDIT_SYSTEM_IP`) requires a client IP on every entry
@@ -512,9 +513,14 @@ D7's `listed → expired` stays blocked until this is decided. Alternatives and 
 are never attributed to a seeded user or a loopback IP (option D stays rejected). Owner
 clarification (2026-12-24): for all three actions, an entry with `ip: 'system'` must have no actor,
 and `buildAuditEntry` is to reject one that supplies an actor; entries with a real client IP keep
-today's rules. The proposal text above is kept as written. Approval is not implementation: the audit
-service still accepts `'system'` only for `admin.seeded` until the change in PHASE-4-PLAN §47 is
-reviewed and merged, and the sweeper and seed script are neither built nor scheduled.
+today's rules. The proposal text above is kept as written.
+
+**Implementation (2026-12-24).** The audit rule is implemented as PHASE-4-PLAN §47.1:
+`AUDIT_SYSTEM_IP_ACTIONS` holds exactly the three actions, `buildAuditEntry` rejects a `'system'`
+entry with an actor (`SYSTEM_ACTOR_NOT_ALLOWED`), every other action still gets `INVALID_IP`, and
+real client IPs are unchanged. `expireOne` now succeeds with the real audit service, but nothing
+calls it: expiry is still not wired or scheduled, and the sweeper and seed script are neither built
+nor scheduled.
 
 ## 5. Consolidated table
 
@@ -616,5 +622,5 @@ be needed to relax the approved choice.
 | 5   | Declaration                | Option A / Option B / other text                                                                     | Neither approved or published until qualified Indian food-law review                                   | Q13, Q17, Q19 (legal)                                              | **Every** posting (`DECLARATION_VERSION_INVALID`)                  |
 | 6   | Q12 Use-by cut-off         | start of the Use-by date / end of it | **Approved (owner, 2026-12-22): `start_of_day`**, 00:00 Asia/Kolkata at the start of the Use-by date | Only to relax it (legal or FSSAI clarification)                    | Final validator behaviour (already built this way)                 |
 | 7   | D16 rule administration    | approve / revise                                                                                     | Approve: inactive by default, separate activation, binding citation, approval reference, audit         | None                                                               | Rule administration and seeding design                             |
-| 8   | D17 audit system context   | approve / reject (seed script dropped; sweeper not built)                                     | **Approved (owner, 2026-12-24): Option A**, exactly `admin.seeded`, `donation.expired`, `food_safety_rule.created`, with no actor; not yet implemented | None (changes approved Phase 1 audit behaviour)                    | Sweeper and seed script implementation                             |
+| 8   | D17 audit system context   | approve / reject (seed script dropped; sweeper not built)                                     | **Approved (owner, 2026-12-24): Option A**, exactly `admin.seeded`, `donation.expired`, `food_safety_rule.created`, with no actor; audit rule implemented 2026-12-24, expiry not wired | None (changes approved Phase 1 audit behaviour)                    | Sweeper and seed script implementation                             |
 | 9   | §7 pilot blockers          | confirm / revise                                                                                     | Confirm all; all mandatory                                                                             | Legal review; amendment and IFSA rechecks                          | CEC Landran pilot                                                  |

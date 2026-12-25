@@ -5,6 +5,7 @@ import {
   AUDIT_ACTIONS,
   AUDIT_ENTITIES,
   AUDIT_SYSTEM_IP,
+  AUDIT_SYSTEM_IP_ACTIONS,
   AUDIT_UNKNOWN_ENTITY_ID,
 } from './audit.constants.js';
 import { InvalidAuditEntryError, sanitizeAuditData } from './audit.sanitize.js';
@@ -74,11 +75,15 @@ export function buildAuditEntry(input) {
     if (!isUnknownLogin) throw new InvalidAuditEntryError('SENTINEL_NOT_ALLOWED', 'entityId');
   }
 
-  // `'system'` is only for `admin.seeded`, which runs without a request (decision A4).
-  // Every other action needs the client's IPv4 or IPv6 address.
-  const isSystemIp = ip === AUDIT_SYSTEM_IP && action === AUDIT_ACTIONS.ADMIN_SEEDED;
+  // `'system'` is only for the allowlisted actions, which run without a request (decision A4,
+  // ADR-0015 D17). Every other action needs the client's IPv4 or IPv6 address.
+  const isSystemIp = ip === AUDIT_SYSTEM_IP && AUDIT_SYSTEM_IP_ACTIONS.includes(action);
   if (typeof ip !== 'string' || (!isSystemIp && isIP(ip) === 0)) {
     throw new InvalidAuditEntryError('INVALID_IP', 'ip');
+  }
+  // A system write is never attributed to a user (D17).
+  if (isSystemIp && actorId !== undefined) {
+    throw new InvalidAuditEntryError('SYSTEM_ACTOR_NOT_ALLOWED', 'actor');
   }
 
   const entry = { action, entity, entityId: id, ip };

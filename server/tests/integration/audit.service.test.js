@@ -6,6 +6,7 @@ import {
   AUDIT_ACTIONS,
   AUDIT_ENTITIES,
   AUDIT_SYSTEM_IP,
+  AUDIT_SYSTEM_IP_ACTIONS,
   AUDIT_UNKNOWN_ENTITY_ID,
 } from '../../src/modules/audit/audit.constants.js';
 import { InvalidAuditEntryError } from '../../src/modules/audit/audit.sanitize.js';
@@ -74,7 +75,7 @@ describe('recordAudit', () => {
       entityId: actor,
       actor,
       after: { standing: 'active' },
-      ip: action === AUDIT_ACTIONS.ADMIN_SEEDED ? AUDIT_SYSTEM_IP : IP,
+      ip: IP,
     });
 
     const all = await AuditLog.find().lean();
@@ -151,16 +152,87 @@ describe('recordAudit', () => {
     });
   });
 
-  describe(`ip '${AUDIT_SYSTEM_IP}'`, () => {
-    it('is accepted for admin.seeded', async () => {
-      await recordAudit(entry({ action: AUDIT_ACTIONS.ADMIN_SEEDED, ip: AUDIT_SYSTEM_IP }));
-      expect((await AuditLog.findOne().lean()).ip).toBe('system');
+  describe(`ip '${AUDIT_SYSTEM_IP}' (decision A4, ADR-0015 D17)`, () => {
+    const OTHER_ACTIONS = Object.values(AUDIT_ACTIONS).filter(
+      (action) => !AUDIT_SYSTEM_IP_ACTIONS.includes(action),
+    );
+
+    it('is allowed for exactly admin.seeded, donation.expired and food_safety_rule.created', () => {
+      expect([...AUDIT_SYSTEM_IP_ACTIONS].sort()).toEqual([
+        'admin.seeded',
+        'donation.expired',
+        'food_safety_rule.created',
+      ]);
+      expect(Object.isFrozen(AUDIT_SYSTEM_IP_ACTIONS)).toBe(true);
+      expect(OTHER_ACTIONS).toContain(AUDIT_ACTIONS.DONATION_CANCELLED);
     });
 
-    it.each(Object.values(AUDIT_ACTIONS).filter((action) => action !== AUDIT_ACTIONS.ADMIN_SEEDED))(
-      'is refused for %s',
+    it.each(AUDIT_SYSTEM_IP_ACTIONS)('is accepted for %s with no actor', async (action) => {
+      await recordAudit(entry({ action, actor: undefined, ip: AUDIT_SYSTEM_IP }));
+      const stored = await AuditLog.find().lean();
+      expect(stored).toHaveLength(1);
+      expect(stored[0]).toMatchObject({ action, ip: 'system' });
+      expect(stored[0]).not.toHaveProperty('actor');
+    });
+
+    it.each(AUDIT_SYSTEM_IP_ACTIONS)('is accepted for %s with a null actor', async (action) => {
+      await recordAudit(entry({ action, actor: null, ip: AUDIT_SYSTEM_IP }));
+      const [stored] = await AuditLog.find().lean();
+      expect(stored).toMatchObject({ action, ip: 'system' });
+      expect(stored).not.toHaveProperty('actor');
+    });
+
+    it.each(AUDIT_SYSTEM_IP_ACTIONS)(
+      'is refused for %s with an actor, storing nothing',
       async (action) => {
-        await expectRejected(entry({ action, ip: AUDIT_SYSTEM_IP }), 'INVALID_IP');
+        await expectRejected(
+          entry({ action, actor: objectId(), ip: AUDIT_SYSTEM_IP }),
+          'SYSTEM_ACTOR_NOT_ALLOWED',
+        );
+        await expectRejected(
+          entry({ action, actor: objectId().toString(), ip: AUDIT_SYSTEM_IP }),
+          'SYSTEM_ACTOR_NOT_ALLOWED',
+        );
+      },
+    );
+
+    it.each(AUDIT_SYSTEM_IP_ACTIONS)(
+      'still refuses a malformed actor for %s first',
+      async (action) => {
+        await expectRejected(
+          entry({ action, actor: 'not-an-id', ip: AUDIT_SYSTEM_IP }),
+          'INVALID_ACTOR',
+        );
+      },
+    );
+
+    it.each(OTHER_ACTIONS)('is refused for %s, with an actor', async (action) => {
+      await expectRejected(entry({ action, ip: AUDIT_SYSTEM_IP }), 'INVALID_IP');
+    });
+
+    it.each(OTHER_ACTIONS)('is refused for %s, without an actor', async (action) => {
+      await expectRejected(entry({ action, actor: undefined, ip: AUDIT_SYSTEM_IP }), 'INVALID_IP');
+    });
+
+    it.each(AUDIT_SYSTEM_IP_ACTIONS)(
+      'leaves a real client IP for %s unchanged: accepted with or without an actor',
+      async (action) => {
+        const actor = objectId();
+        await recordAudit(entry({ action, actor, ip: IP }));
+        await recordAudit(entry({ action, actor: undefined, ip: '2001:db8::1' }));
+        const stored = await AuditLog.find().sort({ _id: 1 }).lean();
+        expect(stored.map((e) => e.ip)).toEqual([IP, '2001:db8::1']);
+        expect(stored[0].actor.equals(actor)).toBe(true);
+        expect(stored[1]).not.toHaveProperty('actor');
+      },
+    );
+
+    it.each(AUDIT_SYSTEM_IP_ACTIONS)(
+      'still refuses a missing, empty or non-IP ip for %s',
+      async (action) => {
+        for (const ip of [undefined, '', 'localhost', 'SYSTEM', ' system', 42]) {
+          await expectRejected(entry({ action, actor: undefined, ip }), 'INVALID_IP');
+        }
       },
     );
   });

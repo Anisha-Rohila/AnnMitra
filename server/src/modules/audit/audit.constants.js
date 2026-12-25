@@ -32,9 +32,10 @@ export const AUDIT_ACTIONS = Object.freeze({
   FOOD_SAFETY_RULE_ACTIVATED: 'food_safety_rule.activated',
   FOOD_SAFETY_RULE_DEACTIVATED: 'food_safety_rule.deactivated',
   // Phase 4 (PHASE-4 §9). Ids, counts and states only: never address, notes, names or photos.
-  // `donation.expired` is not here: it has no request and needs ADR-0015 D17.
   DONATION_CREATED: 'donation.created',
   DONATION_CANCELLED: 'donation.cancelled',
+  // Written by automatic expiry, which has no request (ADR-0015 D17).
+  DONATION_EXPIRED: 'donation.expired',
 });
 
 /** @readonly */
@@ -56,8 +57,19 @@ export const AUDIT_ENTITIES = Object.freeze({
 export const AUDIT_UNKNOWN_ENTITY_ID = 'unknown';
 
 /**
- * `ip` for `admin.seeded` only, because the `seedAdmin` script runs without an HTTP request
- * (decision A4). `recordAudit` refuses it for every other action, which must give a valid
- * IPv4 or IPv6 address.
+ * `ip` for writes that run without an HTTP request (decision A4, ADR-0015 D17). Allowed only
+ * for `AUDIT_SYSTEM_IP_ACTIONS` and only with no actor; `recordAudit` refuses it for every
+ * other action, which must give a valid IPv4 or IPv6 address.
  */
 export const AUDIT_SYSTEM_IP = 'system';
+
+/**
+ * The only actions that may use `AUDIT_SYSTEM_IP` (ADR-0015 D17, Option A): exactly these
+ * three. A frozen array, because a frozen `Set` can still be added to.
+ * @readonly
+ */
+export const AUDIT_SYSTEM_IP_ACTIONS = Object.freeze([
+  AUDIT_ACTIONS.ADMIN_SEEDED,
+  AUDIT_ACTIONS.DONATION_EXPIRED,
+  AUDIT_ACTIONS.FOOD_SAFETY_RULE_CREATED,
+]);

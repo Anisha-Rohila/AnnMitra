@@ -4,24 +4,21 @@ import { Donation } from './donation.model.js';
 import { DONATION_AUDIT } from './donation.service.js';
 import { expiryFilter } from './donation.domain.js';
 import { toObjectId } from '../foodSafety/validation.js';
+import { AUDIT_ACTIONS, AUDIT_SYSTEM_IP } from '../audit/audit.constants.js';
 
 /*
  * The write side of automatic expiry (`listed → expired`, ADR-0015 D7), for `expiryRunner`.
- * **Prepared, not wired, not scheduled:** its audit entry has no HTTP request, which needs D17
- * (proposed, not approved). With the approved Phase 1 `recordAudit` every call is refused (the
- * `donation.expired` action is unknown and `ip: 'system'` is reserved for `admin.seeded`), the
- * transaction aborts and the donation stays `listed`: expiry never happens without its audit
- * entry. Tests prove that against the real audit service.
+ * **Not wired, not scheduled:** no sweeper calls it (PHASE-4-PLAN §47.3). Its audit entry has no
+ * HTTP request, so it is `donation.expired` with `ip: 'system'` and no actor, which the audit
+ * service allows under ADR-0015 D17. If the audit write fails, the transaction aborts and the
+ * donation stays `listed`: expiry never happens without its audit entry.
  *
- * Guarantees, once D17 is approved:
+ * Guarantees:
  * - Conditional: only `listed` with `safeUntil ≤ at` changes, so a cancel or a second runner that
  *   got there first makes this a no-op (`false`, counted as skipped), never a second write.
  * - Atomic: the status change and its audit entry commit together or not at all.
  * - Retry-safe: a failed call leaves the donation `listed`; the next run finds it again.
  */
-
-/** The audit action D17 would allow; it is not in `audit.constants.js` (not approved). */
-export const DONATION_EXPIRED_ACTION = 'donation.expired';
 
 /**
  * @param {{ audit: (entry: object, options: { session: unknown }) => Promise<unknown> }} deps
@@ -54,10 +51,10 @@ export function createExpireOne({ audit }) {
         if (!updated) return;
         await audit(
           {
-            action: DONATION_EXPIRED_ACTION,
+            action: AUDIT_ACTIONS.DONATION_EXPIRED,
             entity: DONATION_AUDIT.ENTITY,
             entityId: updated._id,
-            ip: 'system',
+            ip: AUDIT_SYSTEM_IP,
             before: { status: DONATION_STATUS.LISTED },
             after: { status: DONATION_STATUS.EXPIRED },
           },

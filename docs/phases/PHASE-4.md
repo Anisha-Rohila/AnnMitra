@@ -11,9 +11,10 @@ unseeded, no declaration until legal review, D16, all pilot blockers) are propos
 Approving this document is documentation approval, not legal approval or launch authorisation.
 After revision 4, the owner approved the Use-by cut-off `start_of_day` (2026-12-22, ADR-0015 §8
 item 6), and D17 Option A (2026-12-24, ADR-0015 §8 item 8): `ip: 'system'`, with no actor, for
-exactly `admin.seeded`, `donation.expired` and `food_safety_rule.created`. D17 is approved but not
-implemented; no sweeper or expiry schedule exists (PHASE-4-PLAN §47). Build order and file-level
-plan: [PHASE-4-PLAN.md](PHASE-4-PLAN.md).
+exactly `admin.seeded`, `donation.expired` and `food_safety_rule.created`. The audit rule is
+implemented (PHASE-4-PLAN §47.1); expiry is still not wired or scheduled, and no sweeper or seed
+script exists (PHASE-4-PLAN §47). Build order and file-level plan:
+[PHASE-4-PLAN.md](PHASE-4-PLAN.md).
 
 ---
 
@@ -54,9 +55,11 @@ the Playwright stack with memory storage.
 stays `documents`, so Phase 3 behaviour is unchanged. `server.js` and `utils/shutdown.js` are
 to start and stop the sweeper (planned, not built; PHASE-4-PLAN §47). New audit entities
 (`donation`, `food_safety_rule`) and actions are added.
-`buildAuditEntry` is to accept `ip: 'system'` for `donation.expired` and
-`food_safety_rule.created`, and to reject any `'system'` entry that has an actor (ADR-0015 D17,
-approved 2026-12-24, Option A; not yet implemented); every other audit check is unchanged.
+`buildAuditEntry` accepts `ip: 'system'` for exactly `admin.seeded`, `donation.expired` and
+`food_safety_rule.created` (`AUDIT_SYSTEM_IP_ACTIONS`), and rejects any such entry that has an
+actor with `SYSTEM_ACTOR_NOT_ALLOWED` (ADR-0015 D17, approved 2026-12-24, Option A; implemented
+2026-12-24, PHASE-4-PLAN §47.1); every other action still gets `INVALID_IP` for `'system'`, and
+every other audit check is unchanged. Expiry is still not wired or scheduled.
 
 ## 3. Data model
 
