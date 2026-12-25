@@ -101,6 +101,8 @@ function build({
   uploadLimiter,
   uploadDeadlineMs,
   withRouterLogger = true,
+  // The service's audit writer; the real `recordAudit` only for the D17 race test.
+  audit = testAudit,
 } = {}) {
   // `null` means the real, empty shared map (no injection).
   storage = createMemoryStorage();
@@ -123,7 +125,7 @@ function build({
     },
   };
   const donations = createDonationService({
-    audit: testAudit,
+    audit,
     photoStore,
     processPhoto: async ({ buffer, mimeType, width, height }) => {
       processing.active += 1;
@@ -1111,6 +1113,63 @@ describe('expiry write side, D17 (not wired, not scheduled)', () => {
     });
     expect((await Donation.findById(id)).status).toBe('listed');
     expect(await AuditLog.countDocuments()).toBe(before);
+  });
+
+  it('with the real audit service: two concurrent calls expire once, with one entry', async () => {
+    const { app } = build();
+    const { token } = await signIn(app);
+    const [id] = await overdue(app, token);
+    const expireOne = createExpireOne({ audit: recordAudit });
+    const results = await Promise.all([expireOne(id, NOW), expireOne(id, NOW)]);
+    expect([...results].sort()).toEqual([false, true]);
+    const doc = await Donation.findById(id).lean();
+    expect([doc.status, doc.expiredAt.toISOString()]).toEqual(['expired', NOW.toISOString()]);
+    const entries = await AuditLog.find({ entity: 'donation', entityId: String(id) }).lean();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      action: 'donation.expired',
+      ip: 'system',
+      before: { status: 'listed' },
+      after: { status: 'expired' },
+    });
+    expect(entries[0]).not.toHaveProperty('actor');
+  });
+
+  it('with the real audit service: races a donor cancel, exactly one wins with one entry', async () => {
+    const { app } = build({ audit: recordAudit });
+    const { token, user } = await signIn(app);
+    const [id] = await overdue(app, token);
+    // Entries written while posting (real writer) are not part of the race.
+    const baseline = await AuditLog.countDocuments({ entity: 'donation', entityId: String(id) });
+    const [expired, cancel] = await Promise.all([
+      createExpireOne({ audit: recordAudit })(id, NOW),
+      request(app)
+        .post(`/api/v1/donations/${id}/cancel`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({}),
+    ]);
+    const doc = await Donation.findById(id).lean();
+    const entries = await AuditLog.find({ entity: 'donation', entityId: String(id) }).lean();
+    expect(entries).toHaveLength(baseline + 1);
+    const raced = entries.filter(
+      (e) => e.action === 'donation.expired' || e.action === 'donation.cancelled',
+    );
+    expect(raced).toHaveLength(1);
+    if (expired) {
+      expect([doc.status, cancel.status]).toEqual(['expired', 409]);
+      expect(cancel.body.error.code).toBe('DONATION_STATE_CONFLICT');
+      expect(raced[0]).toMatchObject({ action: 'donation.expired', ip: 'system' });
+      expect(raced[0]).not.toHaveProperty('actor');
+    } else {
+      expect([doc.status, cancel.status]).toEqual(['cancelled', 200]);
+      expect(raced[0]).toMatchObject({
+        action: 'donation.cancelled',
+        before: { status: 'listed' },
+        after: { status: 'cancelled' },
+      });
+      expect(String(raced[0].actor)).toBe(String(user._id));
+      expect(raced[0].ip).not.toBe('system');
+    }
   });
 
   it('with a D17-style writer: expires once, conditionally, with a system entry', async () => {
