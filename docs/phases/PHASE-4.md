@@ -6,10 +6,11 @@ implementation is on `main`, merged from branch `phase-4` (see PHASE-4-PLAN §40
 release-readiness report); it is not authorised for pilot or production use.** Scope:
 ARCHITECTURE §13 row 4, REQUIREMENTS §5, ARCHITECTURE §6–§8. Decisions and the FSSAI research:
 [ADR-0015](../decisions/0015-phase-4-food-safety-and-donations.md) (proposed, revision 4), which
-is authoritative where the two differ. All items in ADR-0015 §8, except items 1, 5, 6, 7 and 8,
-remain **owner approval pending**; its recommendations (reject P1, withdraw C1, hold C2–C4 inactive
-and unseeded, all pilot blockers) are proposals only. D16 rule administration (item 7) was approved
-2026-12-21.
+is authoritative where the two differ. All items in ADR-0015 §8, except items 1, 2, 3, 5, 6, 7 and
+8, remain **owner approval pending**. P1 was rejected by the owner on 2026-12-26 (item 2), which
+withdraws C1 (item 3); the seven approved categories are unchanged. The remaining
+recommendations (hold C2–C4 inactive and unseeded, all pilot blockers) are proposals only. D16 rule
+administration (item 7) was approved 2026-12-21.
 Approving this document is documentation approval, not legal approval or launch authorisation.
 After revision 4, the owner approved the Use-by cut-off `start_of_day` (2026-12-22, ADR-0015 §8
 item 6), and D17 Option A (2026-12-24, ADR-0015 §8 item 8): `ip: 'system'`, with no actor, for
@@ -70,19 +71,19 @@ every other audit check is unchanged. Expiry is still not wired or scheduled.
 
 ### 3.1 FoodSafetyRule
 
-| Field                                                             | Type                                                                           | Notes                                                                                                      |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| category                                                          | enum (ADR-0015 D2: the approved list; P1 only if approved, recommended reject) | required                                                                                                   |
-| storage                                                           | enum                                                                           | required                                                                                                   |
-| basis                                                             | `max_hours_since_preparation` \| `label_use_by_date`                           | required                                                                                                   |
-| maxHours                                                          | number, 0 < h ≤ 72                                                             | required iff basis is hours; absent otherwise                                                              |
-| citations[1..5]                                                   | `{ source, provision, publishedOn, url, binding }`                             | all fields required; `url` must be https; activation needs at least one `binding: true` (ADR-0015 D1, D16) |
-| rationale                                                         | string ≤ 1000                                                                  | required                                                                                                   |
-| version                                                           | integer ≥ 1                                                                    | per category × storage                                                                                     |
-| active                                                            | boolean, default `false`                                                       | set only by the activate action (ADR-0015 D16)                                                             |
-| supersedes                                                        | ObjectId?                                                                      | previous version                                                                                           |
-| approvalReference                                                 | string 1–200                                                                   | set only by the activate action; required there (ADR-0015 D16, proposed)                                   |
-| createdBy, activatedBy, activatedAt, deactivatedBy, deactivatedAt |                                                                                | `createdBy` absent for seeded rules                                                                        |
+| Field                                                             | Type                                                          | Notes                                                                                                      |
+| ----------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| category                                                          | enum (ADR-0015 D2: the approved list; P1 rejected 2026-12-26) | required                                                                                                   |
+| storage                                                           | enum                                                          | required                                                                                                   |
+| basis                                                             | `max_hours_since_preparation` \| `label_use_by_date`          | required                                                                                                   |
+| maxHours                                                          | number, 0 < h ≤ 72                                            | required iff basis is hours; absent otherwise                                                              |
+| citations[1..5]                                                   | `{ source, provision, publishedOn, url, binding }`            | all fields required; `url` must be https; activation needs at least one `binding: true` (ADR-0015 D1, D16) |
+| rationale                                                         | string ≤ 1000                                                 | required                                                                                                   |
+| version                                                           | integer ≥ 1                                                   | per category × storage                                                                                     |
+| active                                                            | boolean, default `false`                                      | set only by the activate action (ADR-0015 D16)                                                             |
+| supersedes                                                        | ObjectId?                                                     | previous version                                                                                           |
+| approvalReference                                                 | string 1–200                                                  | set only by the activate action; required there (ADR-0015 D16, proposed)                                   |
+| createdBy, activatedBy, activatedAt, deactivatedBy, deactivatedAt |                                                               | `createdBy` absent for seeded rules                                                                        |
 
 Indexes: **unique** `{ category, storage, version }` (two concurrent new versions of one pair cannot share a number; the loser gets 409 `RULE_STATE_CONFLICT`); **partial unique** `{ category, storage }` where `active: true`.
 

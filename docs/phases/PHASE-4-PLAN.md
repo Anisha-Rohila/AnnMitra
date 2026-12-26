@@ -599,11 +599,12 @@ prefix so a real mount can never shadow them.
 | 6   | Cancel only from `listed`; one concurrent winner                           | Met         | Integration tests                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | 7   | Rules inactive, binding citation, reference, versions, one active, audited | Met         | `foodSafetyRules.test.js`; live mount and real audit in `phase4-patch1.test.js`                                                                                                                                                                                                                                                                                                                                                                             |
 | 8   | UI copy, countdown, Best before, mic, axe                                  | Met (tests) | Pages mounted; copy (in the i18n catalogue), countdown, Best before and axe tested; voice input (D8) built and tested with a mocked Web Speech API (§49.1); never tried on a real device                                                                                                                                                                                                                                                                    |
-| 9   | No fake data, dead buttons, later phases                                   | Partial     | Pages mounted with API data only; Post food's Post button is disabled by design (closed route, §40.2), not yet reviewed against this criterion                                                                                                                                                                                                                                                                                                              |
+| 9   | No fake data, dead buttons, later phases                                   | Met         | Pages mounted with API data only. Post food's Post button is disabled on purpose while posting is closed (closed route, §40.2); no donation submit path is connected. Owner approved on 2026-12-26 that this intentional disabled state is not a dead button. A forced submit sends nothing (`postFood.routing.test.jsx`; `phase4.spec.js`: no `POST`)                                                                                                      |
 | 10  | Earlier tests unchanged; `npm audit` 0 incl. `sharp`                       | Met         | Earlier-phase tests changed only by approved patch content: patch 2 (`audit.service.test.js`, `http-baseline.test.js`), patch 3 (`client/src/lib/api.test.js`), patch 5 (`server/tests/unit/storage.test.js`) (§20, §31.4, §39) and D17 step 1 (`audit.service.test.js`, §47.1); all other earlier tests unchanged and passing (the E2E stack, `client/e2e/stack.mjs`, now also mounts the donation routes, §49.2); `npm audit` 0 and 0 (re-run 2026-12-26) |
 
-Score: met = 1, partial = 0.5, not met = 0 → (8 × 1 + 2 × 0.5 + 0 × 0) / 10 = **90%** (85% before
-the batch 8 work of 2026-12-26; 65% on 2026-12-21).
+Score: met = 1, partial = 0.5, not met = 0 → (9 × 1 + 1 × 0.5 + 0 × 0) / 10 = **95%** (90% before
+the criterion 9 owner review of 2026-12-26; 85% before the batch 8 work of 2026-12-26; 65% on
+2026-12-21). Criterion 5 stays Partial: the expiry sweeper is not built.
 
 Criterion 7 was already met through the isolated router and is now also met on the live mount.
 Earlier-phase tests were changed only by approved patch content, recorded under criterion 10:
@@ -2239,6 +2240,6 @@ Node 22.24.0 is the official zip, checked against `SHASUMS256.txt`. CI has not r
 
 - Engineering: the expiry sweeper (§47.3; needs owner approval, a schedule, and tests of the
   interval, overlap and shutdown); connecting Post food's submit (owner decision); reviewed Hindi
-  and Punjabi Phase 4 copy; criterion 9 review of the disabled Post button.
+  and Punjabi Phase 4 copy. (Criterion 9 was closed by owner review on 2026-12-26, §16.)
 - External, never exercised: Cloudinary against a real account, real phone photos, dictation on
   real browsers and devices (Chrome desktop, Android), Atlas and SMTP in production.

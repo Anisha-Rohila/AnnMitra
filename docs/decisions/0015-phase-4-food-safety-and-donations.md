@@ -8,8 +8,9 @@
   item needs its own explicit owner decision. Already decided: this record and
   [PHASE-4.md](../phases/PHASE-4.md) as documentation only (item 1), the declaration text (D9, item
   5), the Use-by cut-off (Q12, item 6), rule administration (D16, item 7) and the audit system
-  context (D17, item 8). Still pending: the category change P1 (D2, item 2), C1 (§5.2, item 3),
-  the candidate rules C2–C4 (§5.2, item 4) and the pilot blockers (§7, item 9).
+  context (D17, item 8), and the rejection of the category change P1 (D2, item 2, 2026-12-26), which
+  withdraws C1 (§5.2, item 3). Still pending: the candidate rules C2–C4 (§5.2, item 4) and the
+  pilot blockers (§7, item 9).
 - §8 lists a **proposed recommendation** for every item. Recommendations are not approvals: every
   item stays **owner approval pending** until the owner decides it explicitly.
 - **Owner decisions recorded (2026-12-22).** This list holds only explicit owner approvals; every
@@ -56,6 +57,14 @@
     rules inactive by default, activated separately with a binding citation and an approval
     reference, and audited. Approving D16 approves no rule. Also approved 2026-12-21: the donor
     wording "active rule" (PHASE-4-PLAN §28).
+  - **P1 category change (§8 item 2), owner decision 2026-12-26: rejected.** "ADR-0015 §8 item 2
+    (P1): Rejected by owner on 2026-12-26. The existing seven approved food categories remain
+    unchanged. `cooked_meal` is retained and receives no rule under this proposal. Reconsideration
+    requires Q15, Q16 and Q18 to be resolved." The proposed split into `cooked_gravy_dish` and
+    `cooked_dry_dish` is withdrawn, and with it C1 (§8 item 3), as D2 records ("If P1 is rejected,
+    C1 is withdrawn"). The category implementation is unchanged. Not approved by this: any rule
+    (C2–C4), activating a rule, connecting Post food's submit, or any other §8 item; posting still
+    needs an active rule.
 - Resolves (when accepted): the pre-Phase-4 verification required by
   [ADR-0011](0011-food-safety-and-fssai.md).
 - Amends on acceptance: ARCHITECTURE §6 (food safety), §8 (Donation, FoodSafetyRule), §11 (adds
@@ -319,12 +328,15 @@ and none for rice, roti/bread, dry cooked dishes, sweets, unpackaged dairy or ra
 **Approved categories (owner, 2026-12-20; unchanged):** `cooked_meal`, `bread_roti`, `rice_grains`
 (cooked rice and grain dishes), `sweets_bakery`, `dairy`, `raw_produce`, `packaged_sealed`.
 
-**Proposed change P1 (needs approval; not added to any implementation list until approved):**
+**Proposed change P1 — rejected (owner, 2026-12-26; §8 item 2).** ADR-0015 §8 item 2 (P1): Rejected
+by owner on 2026-12-26. The existing seven approved food categories remain unchanged. `cooked_meal`
+is retained and receives no rule under this proposal. Reconsideration requires Q15, Q16 and Q18 to
+be resolved. The proposal, kept for the record (never added to any implementation list):
 replace `cooked_meal` with `cooked_gravy_dish` (dal, curry, sabzi or other dish with gravy) and
 `cooked_dry_dish` (cooked dishes without gravy). Reason: the only binding time provision found
 names "Foods with Gravy" (S6 VI 6(1)); `cooked_meal` is broader, so no rule can cite it. Nothing is
 stored yet, so no migration is needed. If P1 is rejected, C1 is withdrawn and `cooked_meal` keeps no
-rule.
+rule (as it now is).
 
 - A mixed meal is entered as separate items; the strictest item governs.
 - **Storage** (one per donation; items kept differently are posted as separate donations):
@@ -565,10 +577,10 @@ means posting fails closed with `SAFETY_RULE_MISSING`.
 | Category                                      | Storage                     | Evidence found                                                                                          | Rule                                       | Status                         | Open question  |
 | --------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ------------------------------ | -------------- |
 | `cooked_meal` (approved category)             | any                         | No binding time for this broad category                                                                 | None                                       | Unsupported                    | Q7             |
-| `cooked_gravy_dish` (only if P1 approved)     | `room_temperature`          | **S6** Sch 4 Part V VI 6(1): "should not be stored at room temperature for more than 2 hours during display or sale" | **C1**                                     | Candidate, blocked by P1, Q15; recommended: withdraw | Q15, Q16, Q18  |
-| `cooked_gravy_dish` (only if P1 approved)     | `hot_held`                  | S6 VI 6(2): hot holding at or above 60 °C for "prolonged storage"; **no duration**                       | None                                       | Unsupported                    | Q4             |
-| `cooked_gravy_dish` (only if P1 approved)     | `refrigerated`, `frozen`    | S6 VI 6(2): refrigerate for prolonged storage; **no duration**                                          | None                                       | Unsupported                    | Q5             |
-| `cooked_dry_dish` (only if P1 approved)       | any                         | No binding time                                                                                          | None                                       | Unsupported                    | Q7             |
+| `cooked_gravy_dish` (P1 rejected 2026-12-26)     | `room_temperature`          | **S6** Sch 4 Part V VI 6(1): "should not be stored at room temperature for more than 2 hours during display or sale" | **C1**                                     | Withdrawn 2026-12-26 (P1 rejected) | Q15, Q16, Q18  |
+| `cooked_gravy_dish` (P1 rejected 2026-12-26)     | `hot_held`                  | S6 VI 6(2): hot holding at or above 60 °C for "prolonged storage"; **no duration**                       | None                                       | Unsupported                    | Q4             |
+| `cooked_gravy_dish` (P1 rejected 2026-12-26)     | `refrigerated`, `frozen`    | S6 VI 6(2): refrigerate for prolonged storage; **no duration**                                          | None                                       | Unsupported                    | Q5             |
+| `cooked_dry_dish` (P1 rejected 2026-12-26)       | any                         | No binding time                                                                                          | None                                       | Unsupported                    | Q7             |
 | `rice_grains` (cooked)                        | any                         | No binding time; S3 §2.6.2(k) is display guidance (revision 1 R2 withdrawn)                              | None                                       | Unsupported                    | Q7             |
 | `bread_roti`                                  | any                         | None found                                                                                               | None                                       | Unsupported (owner instruction) | Q7            |
 | `sweets_bakery`                               | any                         | S6 VI 2: confectionery refrigerated with expiry labels, no duration; S3 §2.6.2(m): no hours              | None                                       | Unsupported                    | Q7             |
@@ -585,17 +597,18 @@ means posting fails closed with `SAFETY_RULE_MISSING`.
 
 | #   | Category × storage                       | Basis                                  | Limit                                              | Binding source and exact provision                                                                                                                                                                                       | Publication / version                                       | Rationale                                                                                                                       | Limits of the evidence / blockers                                                                                                                                                                                                                    |
 | --- | ---------------------------------------- | -------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| C1  | `cooked_gravy_dish` × `room_temperature` | hours since `preparedAt`               | 2 h                                                | S6: FSS (Licensing and Registration of Food Businesses) Regulations, 2011, Schedule 4, Part V, section VI "Special requirements for high risk foods", item 6 "Foods with Gravy", sub-item (1)                              | Compendium Version III, 04.12.2026                          | The only binding text naming a category, storage condition and time. Counting from `preparedAt` is never more lenient.        | **Cannot be activated while unresolved:** worded "should"; written for catering/food-service "during display or sale", not for donation or individual donors (Q15); conflicts with S6 IV(8) "surplus food should be discarded" (Q16); "gravy" undefined (Q18); needs P1. |
+| C1  | `cooked_gravy_dish` × `room_temperature` | hours since `preparedAt`               | 2 h                                                | S6: FSS (Licensing and Registration of Food Businesses) Regulations, 2011, Schedule 4, Part V, section VI "Special requirements for high risk foods", item 6 "Foods with Gravy", sub-item (1)                              | Compendium Version III, 04.12.2026                          | The only binding text naming a category, storage condition and time. Counting from `preparedAt` is never more lenient.        | **Withdrawn (2026-12-26)**: P1 rejected (§8 items 2–3). **Cannot be activated while unresolved:** worded "should"; written for catering/food-service "during display or sale", not for donation or individual donors (Q15); conflicts with S6 IV(8) "surplus food should be discarded" (Q16); "gravy" undefined (Q18); needs P1. |
 | C2  | `packaged_sealed` × `room_temperature`   | label Use-by / Expiry                  | Start of the Use-by date, Asia/Kolkata (Q12)       | S2 Reg 2(1)(u) (no sale or distribution after Use by), 5(10)(a) (Use by mandatory), 5(10)(c) (validity depends on stated storage); S1 Reg 5(3), 6(2), 6(4)                                                                 | S2 Version IX 04.12.2026 (= S2a Version III 01.07.2022); S1 Gazette No. 278, 30.07.2019 | Distribution after Use by is prohibited; the date applies only under the label's storage condition.                             | A legal ceiling, not proof of safety. Relies on donor-entered label data, the label-storage match and the unopened / stored-as-labelled confirmations (D10).                                                                                         |
 | C3  | `packaged_sealed` × `refrigerated`       | as C2                                  | as C2                                              | as C2                                                                                                                                                                                                                    | as C2                                                       | as C2                                                                                                                           | as C2; additionally the donor's cold chain since purchase is unverifiable (Q20).                                                                                                                                                                     |
 | C4  | `packaged_sealed` × `frozen`             | as C2                                  | as C2                                              | as C2                                                                                                                                                                                                                    | as C2                                                       | as C2                                                                                                                           | as C3. Many frozen products carry Best before only; those stay refused.                                                                                                                                                                              |
 
-**Operational effect:** with no approval, nothing can be posted. Under the §8 recommendations
-(C1 withdrawn, C2–C4 held), nothing can be posted in any deployed environment;
+**Operational effect:** with no approval, nothing can be posted. With P1 rejected and C1 withdrawn
+(2026-12-26) and C2–C4 held, nothing can be posted in any deployed environment;
 only in-process test fixtures exercise posting. If C2–C4 are later approved and activated, sealed packaged
 food with a Use-by date can be posted before that date begins. Cooked food of any kind, rice, roti,
-sweets, dairy and produce cannot be posted. C1 would add only gravy dishes at room temperature
-within 2 hours of preparation, and only after P1 and Q15 are resolved.
+sweets, dairy and produce cannot be posted. C1 (withdrawn 2026-12-26) would have added only gravy
+dishes at room temperature within 2 hours of preparation; reconsidering it needs P1 reconsidered,
+which requires Q15, Q16 and Q18.
 
 ## 6. Unresolved regulatory and legal questions
 
@@ -642,18 +655,20 @@ within 2 hours of preparation, and only after P1 and Q15 are resolved.
 
 Owner decisions recorded in this table: item 1 (documentation only, approved 2026-12-21), item 5
 (declaration `2026-12-v1`, a college-project choice, 2026-12-25; not legal approval), item 6
-(approved 2026-12-22), item 7 (D16, approved 2026-12-21) and item 8 (D17, Option A, approved
-2026-12-24), each shown in its recommendation cell; see also the owner-decisions list at
-the top of this record. Every other row is **owner approval pending**, and its recommendation is a
-proposal, not a decision. Approving one item approves nothing beyond that row. "Evidence or review
-needed" names the evidence or review an item still requires, or, for an approved item, what would
-be needed to relax the approved choice.
+(approved 2026-12-22), item 7 (D16, approved 2026-12-21), item 8 (D17, Option A, approved
+2026-12-24), item 2 (P1, rejected 2026-12-26) and item 3 (C1, withdrawn as a consequence), each
+shown in its recommendation cell; see also the owner-decisions list at the top of this record. Every
+other row is **owner approval pending**, and its recommendation is a proposal, not a decision.
+Approving one item approves nothing beyond that row. "Evidence or review needed" names the evidence
+or review an item still requires, or, for an approved item, what would be needed to relax the
+approved choice.
+
 
 | #   | Item                       | Options                                                                                              | Proposed recommendation (pending)                                                                      | Evidence or review needed                                          | Blocked until decided                                              |
 | --- | -------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
 | 1   | This record and PHASE-4.md | approve / revise                                                                                     | **Approved (owner, 2026-12-21): documentation only**; not legal approval, not launch authorisation     | None for the design                                                | All Phase 4 implementation; ARCHITECTURE updates; `sharp`          |
-| 2   | P1 category change         | approve (adds `cooked_gravy_dish`, `cooked_dry_dish`, removes `cooked_meal`) / reject (C1 withdrawn) | Reject; keep the approved category list                                                                | Q15, Q16, Q18 (legal) to reconsider                                | Final category list                                                |
-| 3   | C1                         | keep as blocked candidate / withdraw                                                                 | Withdraw                                                                                               | Q15, Q16, Q18 (legal)                                              | Nothing (cooked food stays refused either way)                     |
+| 2   | P1 category change         | approve (adds `cooked_gravy_dish`, `cooked_dry_dish`, removes `cooked_meal`) / reject (C1 withdrawn) | **Rejected (owner, 2026-12-26)**: the seven approved categories are unchanged; `cooked_meal` is retained with no rule | Q15, Q16, Q18 resolved, to reconsider | Nothing (category list final as approved) |
+| 3   | C1                         | keep as blocked candidate / withdraw                                                                 | **Withdrawn (2026-12-26)**, as a consequence of item 2 (D2) | Q15, Q16, Q18 (legal)                                              | Nothing (cooked food stays refused) |
 | 4   | C2, C3, C4 (each)          | approve / reject / hold                                                                              | Hold all three; inactive and unseeded                                                                  | C2–C4: Q13 legal review, Q8/Q10 recheck; C3, C4 also Q20 cold chain | Any deployed posting                                               |
 | 5   | Declaration                | Option A / Option B / other text                                                                     | **Set (owner, 2026-12-25): `2026-12-v1`**, for a college-level academic project; not legal approval or FSSAI certification | Q13, Q17, Q19 (legal), before any real pilot                       | Posting also needs an active rule (none is active)                 |
 | 6   | Q12 Use-by cut-off         | start of the Use-by date / end of it | **Approved (owner, 2026-12-22): `start_of_day`**, 00:00 Asia/Kolkata at the start of the Use-by date | Only to relax it (legal or FSSAI clarification)                    | Final validator behaviour (already built this way)                 |
