@@ -1,4 +1,4 @@
-# Phase 4 → Phase 5 handoff (2026-12-22)
+# Phase 4 → Phase 5 handoff (2026-12-22; status updated 2026-12-26)
 
 Status: **review only.** No Phase 5 code exists and none was written. Companion to
 `PHASE-5-PLAN.md` (entry conditions and the decisions a Phase 5 ADR must make) and
@@ -17,28 +17,30 @@ Status: **review only.** No Phase 5 code exists and none was written. Companion 
 
 ## 2. Ready with limitations
 
-| Item                        | Limitation                                                                                                          |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Real donations              | None can exist: no rule is active, so new posts get `SAFETY_RULE_MISSING` before admission; no submit path          |
-| Expiry runner               | Built and tested, **not scheduled**; the Phase 1 audit service refuses request-less writes (D17 pending)            |
-| Donor export, orphan report | Service functions only, not mounted; report-only, no deletion                                                       |
-| Donation photos             | Private `donation-photos` store; Cloudinary path never exercised against a real account; real phone photos untested |
-| Runtime                     | Verified on Node 22.24.0 and 26.15.1 locally (Windows); CI (ubuntu, Node 22) not run for this branch                |
+| Item                        | Limitation                                                                                                           |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Real donations              | None can exist: no rule is active, so new posts get `SAFETY_RULE_MISSING` before admission; no submit path           |
+| Expiry runner               | `expireOne` and `expiryRunner` tested with the real audit (D17 implemented 2026-12-24); the sweeper is **not built** |
+| Donor export, orphan report | Service functions only, not mounted; report-only, no deletion                                                        |
+| Donation photos             | Private `donation-photos` store; Cloudinary path never exercised against a real account; real phone photos untested  |
+| Runtime                     | Verified locally on Node 22.24.0 and 26.15.1 (Windows); CI (ubuntu, Node 22) passes on `main`                        |
 
 ## 3. Blocked
 
-| Item                                               | Blocked by                                                          |
-| -------------------------------------------------- | ------------------------------------------------------------------- |
-| Any offer of real food                             | Declaration (ADR-0015 §8 item 5), at least one active rule (item 4) |
-| Offer timeouts and escalation (request-less state) | D17, or the Phase 5 ADR choosing an alternative (PHASE-4-PLAN §7.1) |
-| New statuses (`offered`, `accepted`, …)            | Phase 5 ADR (extends `DONATION_TRANSITIONS`)                        |
-| Real-time updates                                  | Socket.IO dependency approval                                       |
+| Item                                               | Blocked by                                                                          |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Any offer of real food                             | At least one active rule (item 4); declaration `2026-12-v1` set 2026-12-25 (item 5) |
+| Offer timeouts and escalation (request-less state) | Phase 5 ADR: D17 allows only three system actions (PHASE-4-PLAN §47)                |
+| New statuses (`offered`, `accepted`, …)            | Phase 5 ADR (extends `DONATION_TRANSITIONS`)                                        |
+| Real-time updates                                  | Socket.IO dependency approval                                                       |
 
 ## 4. Requires owner approval
 
-1. Declaration wording (legal review first).
+1. Legal review of the declaration `2026-12-v1` (set 2026-12-25 for the college project) before any pilot.
 2. C2–C4 food-safety rules (each).
-3. D17 (request-less audit) or its alternative.
+3. Separate owner decision: whether to enable the expiry sweeper. D17 (approved 2026-12-24) permits
+   only the three system audit actions listed in PHASE-4-PLAN §47; it does not authorize enabling the
+   sweeper.
 4. Connecting Post food's submit to `createDonation`.
 5. Retention periods; any deletion of orphan photos or donor data.
 6. A Phase 5 phase document and ADR before any Phase 5 code.
