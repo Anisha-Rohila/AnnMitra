@@ -1,12 +1,15 @@
 # ADR-0015: Phase 4 — FSSAI findings, food-safety rules, donations, photos, declaration
 
-- Status: **Proposed (2026-12-21), revision 4.** Not accepted. Nothing in this record is
-  implemented, seeded or activated. Approving this record does **not** activate any rule, choose a
-  declaration text, add a category, give legal approval or authorise a launch. Each of the
-  following needs its own explicit owner approval (§8): this record,
-  [PHASE-4.md](../phases/PHASE-4.md), the category change P1 (D2), each candidate rule C1–C4
-  (§5.2), the declaration text (D9), the Use-by cut-off (Q12), rule administration (D16) and the
-  audit system context (D17) and the pilot blockers (§7).
+- Status: **Proposed (2026-12-21), revision 4.** Not accepted. Implemented Phase 4 engineering is
+  on `main`, including the owner-approved college-project declaration `2026-12-v1` (D9; not legal
+  approval), but no food-safety rule is seeded or active, so every new post is refused and nothing
+  is authorised for pilot or production use. Approving this record does **not** activate any rule,
+  choose a declaration text, add a category, give legal approval or authorise a launch. Each §8
+  item needs its own explicit owner decision. Already decided: this record and
+  [PHASE-4.md](../phases/PHASE-4.md) as documentation only (item 1), the declaration text (D9, item
+  5), the Use-by cut-off (Q12, item 6), rule administration (D16, item 7) and the audit system
+  context (D17, item 8). Still pending: the category change P1 (D2, item 2), C1 (§5.2, item 3),
+  the candidate rules C2–C4 (§5.2, item 4) and the pilot blockers (§7, item 9).
 - §8 lists a **proposed recommendation** for every item. Recommendations are not approvals: every
   item stays **owner approval pending** until the owner decides it explicitly.
 - **Owner decisions recorded (2026-12-22).** This list holds only explicit owner approvals; every
@@ -47,8 +50,12 @@
     the private `donation-photos` store, `sharp` and `USE_BY_CUTOFF` (7); donor "My listings"
     (6). Not approved by this: connecting Post food's submit, any declaration, any rule
     activation, D17 or automatic expiry, retention periods, or public photo access.
-  - Approved earlier in Phase 4 (recorded in PHASE-4-PLAN): this record as documentation only
-    (§8 item 1), D16 rule administration (§8 item 7), and the donor wording "active rule".
+  - **§8 items 1 and 7, owner approval 2026-12-21 (recorded here 2026-12-26):** this record and
+    PHASE-4.md approved as **documentation only** (item 1: not legal approval, not launch
+    authorisation; the record stays Proposed), and the D16 rule-administration design (item 7):
+    rules inactive by default, activated separately with a binding citation and an approval
+    reference, and audited. Approving D16 approves no rule. Also approved 2026-12-21: the donor
+    wording "active rule" (PHASE-4-PLAN §28).
 - Resolves (when accepted): the pre-Phase-4 verification required by
   [ADR-0011](0011-food-safety-and-fssai.md).
 - Amends on acceptance: ARCHITECTURE §6 (food safety), §8 (Donation, FoodSafetyRule), §11 (adds
@@ -505,7 +512,7 @@ The internal field and error-code names (`safeUntil`, `SAFE_UNTIL_*`) are kept f
 continuity; they are never shown to users. A client test checks the English locale for the
 forbidden phrases.
 
-### D16. Rule administration (proposed; needed by D1)
+### D16. Rule administration (approved 2026-12-21, §8 item 7; approves no rule)
 
 - `POST /admin/food-safety-rules` and new versions create rules **inactive**.
 - `POST /admin/food-safety-rules/:id/activate` activates a rule only if it has at least one binding
@@ -615,8 +622,9 @@ within 2 hours of preparation, and only after P1 and Q15 are resolved.
 ## 7. Consequences and pilot blockers
 
 - Phase 4 can be built and tested with in-process fixture rules; the sweeper and seed script also
-  need D17. No deployed environment can accept a listing until a rule is approved and activated
-  and a declaration text is approved.
+  need D17. No deployed environment can accept a listing until a rule is approved and activated.
+  The declaration `2026-12-v1` is set (D9), and a deployed pilot also needs its legal review
+  (blocker 1).
 - Even with every candidate approved, most cooked food cannot be posted. This is intentional
   (fail closed).
 - `sharp` is added to the server at implementation.
@@ -627,14 +635,15 @@ within 2 hours of preparation, and only after P1 and Q15 are resolved.
 1. **Legal review** by a qualified Indian food-law adviser of Q13, Q15, Q16, Q17 and Q19, the chosen
    declaration and the disclaimer wording. The pilot does not start without its written outcome.
 2. Manual recheck of amendments to S1 and S2 (Q8, Q10) and of IFSA guidance if obtained (Q2).
-3. At least one owner-approved rule, activated with its approval reference (D16), and an approved
-   declaration version.
+3. At least one owner-approved rule, activated with its approval reference (D16), and a current
+   declaration version (`2026-12-v1`, D9), legally reviewed under blocker 1.
 
 ## 8. Approvals needed
 
-Owner decisions recorded in this table: item 5 (declaration `2026-12-v1`, a college-project
-choice, 2026-12-25; not legal approval), item 6 (approved 2026-12-22) and item 8 (D17, Option A,
-approved 2026-12-24), each shown in its recommendation cell; see also the owner-decisions list at
+Owner decisions recorded in this table: item 1 (documentation only, approved 2026-12-21), item 5
+(declaration `2026-12-v1`, a college-project choice, 2026-12-25; not legal approval), item 6
+(approved 2026-12-22), item 7 (D16, approved 2026-12-21) and item 8 (D17, Option A, approved
+2026-12-24), each shown in its recommendation cell; see also the owner-decisions list at
 the top of this record. Every other row is **owner approval pending**, and its recommendation is a
 proposal, not a decision. Approving one item approves nothing beyond that row. "Evidence or review
 needed" names the evidence or review an item still requires, or, for an approved item, what would
@@ -642,12 +651,12 @@ be needed to relax the approved choice.
 
 | #   | Item                       | Options                                                                                              | Proposed recommendation (pending)                                                                      | Evidence or review needed                                          | Blocked until decided                                              |
 | --- | -------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
-| 1   | This record and PHASE-4.md | approve / revise                                                                                     | Approve as **documentation only**: not legal approval, not launch authorisation                        | None for the design                                                | All Phase 4 implementation; ARCHITECTURE updates; `sharp`          |
+| 1   | This record and PHASE-4.md | approve / revise                                                                                     | **Approved (owner, 2026-12-21): documentation only**; not legal approval, not launch authorisation     | None for the design                                                | All Phase 4 implementation; ARCHITECTURE updates; `sharp`          |
 | 2   | P1 category change         | approve (adds `cooked_gravy_dish`, `cooked_dry_dish`, removes `cooked_meal`) / reject (C1 withdrawn) | Reject; keep the approved category list                                                                | Q15, Q16, Q18 (legal) to reconsider                                | Final category list                                                |
 | 3   | C1                         | keep as blocked candidate / withdraw                                                                 | Withdraw                                                                                               | Q15, Q16, Q18 (legal)                                              | Nothing (cooked food stays refused either way)                     |
 | 4   | C2, C3, C4 (each)          | approve / reject / hold                                                                              | Hold all three; inactive and unseeded                                                                  | C2–C4: Q13 legal review, Q8/Q10 recheck; C3, C4 also Q20 cold chain | Any deployed posting                                               |
 | 5   | Declaration                | Option A / Option B / other text                                                                     | **Set (owner, 2026-12-25): `2026-12-v1`**, for a college-level academic project; not legal approval or FSSAI certification | Q13, Q17, Q19 (legal), before any real pilot                       | Posting also needs an active rule (none is active)                 |
 | 6   | Q12 Use-by cut-off         | start of the Use-by date / end of it | **Approved (owner, 2026-12-22): `start_of_day`**, 00:00 Asia/Kolkata at the start of the Use-by date | Only to relax it (legal or FSSAI clarification)                    | Final validator behaviour (already built this way)                 |
-| 7   | D16 rule administration    | approve / revise                                                                                     | Approve: inactive by default, separate activation, binding citation, approval reference, audit         | None                                                               | Rule administration and seeding design                             |
+| 7   | D16 rule administration    | approve / revise                                                                                     | **Approved (owner, 2026-12-21)**: inactive default, separate activation, citation, approval ref, audit | None                                                               | Rule administration and seeding design                             |
 | 8   | D17 audit system context   | approve / reject (seed script dropped; sweeper not built)                                     | **Approved (owner, 2026-12-24): Option A**, exactly `admin.seeded`, `donation.expired`, `food_safety_rule.created`, with no actor; audit rule implemented 2026-12-24, expiry not wired | None (changes approved Phase 1 audit behaviour)                    | Sweeper and seed script implementation                             |
 | 9   | §7 pilot blockers          | confirm / revise                                                                                     | Confirm all; all mandatory                                                                             | Legal review; amendment and IFSA rechecks                          | CEC Landran pilot                                                  |

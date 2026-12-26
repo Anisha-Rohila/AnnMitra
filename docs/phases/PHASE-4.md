@@ -1,13 +1,15 @@
 # Phase 4: Food safety rules, donations, photos, declaration, voice input, timer, auto-expiry
 
-Status: **Proposed (2026-12-21), revision 4; documentation approval pending. Engineering
+Status: **Proposed (2026-12-21), revision 4; approved as documentation only 2026-12-21 (ADR-0015
+§8 item 1; not legal approval or launch authorisation). Engineering
 implementation is on `main`, merged from branch `phase-4` (see PHASE-4-PLAN §40–§42 and the
 release-readiness report); it is not authorised for pilot or production use.** Scope:
 ARCHITECTURE §13 row 4, REQUIREMENTS §5, ARCHITECTURE §6–§8. Decisions and the FSSAI research:
 [ADR-0015](../decisions/0015-phase-4-food-safety-and-donations.md) (proposed, revision 4), which
-is authoritative where the two differ. All items in ADR-0015 §8, except items 5, 6 and 8, remain
-**owner approval pending**; its recommendations (reject P1, withdraw C1, hold C2–C4 inactive and
-unseeded, D16, all pilot blockers) are proposals only.
+is authoritative where the two differ. All items in ADR-0015 §8, except items 1, 5, 6, 7 and 8,
+remain **owner approval pending**; its recommendations (reject P1, withdraw C1, hold C2–C4 inactive
+and unseeded, all pilot blockers) are proposals only. D16 rule administration (item 7) was approved
+2026-12-21.
 Approving this document is documentation approval, not legal approval or launch authorisation.
 After revision 4, the owner approved the Use-by cut-off `start_of_day` (2026-12-22, ADR-0015 §8
 item 6), and D17 Option A (2026-12-24, ADR-0015 §8 item 8): `ip: 'system'`, with no actor, for
