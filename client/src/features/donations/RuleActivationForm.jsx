@@ -3,7 +3,7 @@ import { RULE_LIMITS, activateFoodSafetyRuleSchema, hasBindingCitation } from '@
 import { Button } from '../../components/ui/Button.jsx';
 import { Alert } from '../../components/ui/Feedback.jsx';
 import { TextField } from '../../components/ui/Field.jsx';
-import { CATEGORY_LABELS, LABELS, STORAGE_LABELS, messageFor } from './copy.js';
+import { ACTIVATION_LABELS, CATEGORY_LABELS, LABELS, STORAGE_LABELS, messageFor } from './copy.js';
 
 /**
  * Admin confirmation before activating a rule version (ADR-0015 D16). Shows what will be
@@ -42,32 +42,31 @@ export function RuleActivationForm({ rule, onActivate, onCancel, busy = false, e
         {LABELS.confirmActivation}
       </h2>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-        <dt className="text-ink-muted">Food</dt>
+        <dt className="text-ink-muted">{ACTIVATION_LABELS.food}</dt>
         <dd>{CATEGORY_LABELS[rule.category] ?? rule.category}</dd>
-        <dt className="text-ink-muted">Storage</dt>
+        <dt className="text-ink-muted">{ACTIVATION_LABELS.storage}</dt>
         <dd>{STORAGE_LABELS[rule.storage] ?? rule.storage}</dd>
-        <dt className="text-ink-muted">Version</dt>
+        <dt className="text-ink-muted">{ACTIVATION_LABELS.version}</dt>
         <dd>{rule.version}</dd>
-        <dt className="text-ink-muted">Limit</dt>
+        <dt className="text-ink-muted">{ACTIVATION_LABELS.limit}</dt>
         <dd>
           {rule.basis === 'max_hours_since_preparation'
-            ? `${rule.maxHours} h after preparation`
-            : 'Label Use-by date'}
+            ? ACTIVATION_LABELS.hoursAfterPreparation(rule.maxHours)
+            : ACTIVATION_LABELS.labelUseBy}
         </dd>
       </dl>
-      <section aria-label="Citations">
-        <h3 className="font-medium">Citations</h3>
+      <section aria-label={ACTIVATION_LABELS.citations}>
+        <h3 className="font-medium">{ACTIVATION_LABELS.citations}</h3>
         <ul className="mt-1 list-disc pl-5 text-sm">
           {rule.citations.map((c, i) => (
             <li key={i}>
-              {c.source}, {c.provision} — {c.binding ? 'binding' : 'guidance only'}
+              {c.source}, {c.provision} —{' '}
+              {c.binding ? ACTIVATION_LABELS.binding : ACTIVATION_LABELS.guidanceOnly}
             </li>
           ))}
         </ul>
       </section>
-      {!binding && (
-        <Alert tone="error">This rule has no binding citation and cannot be activated.</Alert>
-      )}
+      {!binding && <Alert tone="error">{ACTIVATION_LABELS.noBinding}</Alert>}
       {error && <Alert tone="error">{error}</Alert>}
       <TextField
         label={LABELS.approvalReference}
@@ -79,7 +78,12 @@ export function RuleActivationForm({ rule, onActivate, onCancel, busy = false, e
         required
       />
       <div className="flex gap-3">
-        <Button type="submit" disabled={!binding} loading={busy} loadingText="Activating">
+        <Button
+          type="submit"
+          disabled={!binding}
+          loading={busy}
+          loadingText={ACTIVATION_LABELS.activating}
+        >
           {LABELS.activate}
         </Button>
         <Button type="button" variant="secondary" onClick={onCancel} disabled={busy}>

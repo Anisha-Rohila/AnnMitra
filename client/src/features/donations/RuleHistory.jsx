@@ -1,9 +1,4 @@
-import { CATEGORY_LABELS, STORAGE_LABELS } from './copy.js';
-
-const BASIS_LABELS = Object.freeze({
-  max_hours_since_preparation: 'Hours since preparation',
-  label_use_by_date: 'Label Use-by / Expiry date',
-});
+import { CATEGORY_LABELS, STORAGE_LABELS, BASIS_LABELS, HISTORY_LABELS } from './copy.js';
 
 /**
  * Every version of the food-safety rules, newest first per pair, as returned by
@@ -26,11 +21,11 @@ export function RuleHistory({ rules, onSelect }) {
       <caption className="sr-only">Food-safety rule versions</caption>
       <thead>
         <tr>
-          <th scope="col">Food and storage</th>
-          <th scope="col">Version</th>
-          <th scope="col">Basis</th>
-          <th scope="col">Binding citation</th>
-          <th scope="col">State</th>
+          <th scope="col">{HISTORY_LABELS.foodAndStorage}</th>
+          <th scope="col">{HISTORY_LABELS.version}</th>
+          <th scope="col">{HISTORY_LABELS.basis}</th>
+          <th scope="col">{HISTORY_LABELS.bindingCitation}</th>
+          <th scope="col">{HISTORY_LABELS.state}</th>
         </tr>
       </thead>
       <tbody>
@@ -54,13 +49,15 @@ export function RuleHistory({ rules, onSelect }) {
               <td>v{rule.version}</td>
               <td>
                 {BASIS_LABELS[rule.basis]}
-                {rule.maxHours ? ` (${rule.maxHours} h)` : ''}
+                {rule.maxHours ? HISTORY_LABELS.hours(rule.maxHours) : ''}
               </td>
-              <td>{binding ? 'Yes' : 'No — cannot be activated'}</td>
+              <td>{binding ? HISTORY_LABELS.bindingYes : HISTORY_LABELS.bindingNo}</td>
               <td>
                 {rule.active
-                  ? `Active${rule.approvalReference ? ` (${rule.approvalReference})` : ''}`
-                  : 'Inactive'}
+                  ? rule.approvalReference
+                    ? HISTORY_LABELS.activeWithReference(rule.approvalReference)
+                    : HISTORY_LABELS.active
+                  : HISTORY_LABELS.inactive}
               </td>
             </tr>
           );

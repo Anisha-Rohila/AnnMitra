@@ -15,10 +15,10 @@ import { Alert } from '../../components/ui/Feedback.jsx';
 import { availablePairs } from './FoodPairSelector.jsx';
 import { PackagedLabelFields } from './PackagedLabelFields.jsx';
 import { PhotoPicker } from './PhotoPicker.jsx';
+import { VoiceInputButton, VoiceInputNotice } from './VoiceInputButton.jsx';
 import {
   ALLERGEN_LABELS,
   CATEGORY_LABELS,
-  DISCLAIMER,
   FORM_LABELS,
   LABELS,
   STORAGE_LABELS,
@@ -26,6 +26,7 @@ import {
 } from './copy.js';
 import { emptyForm, emptyItem, isDirty, validateForm } from './donationForm.js';
 import { useSingleFlight } from './useSingleFlight.js';
+import { appendDictation } from './useVoiceInput.js';
 
 /*
  * The post-food form (PHASE-4 §8). **Not routed** (pages and API are awaiting approval).
@@ -40,7 +41,17 @@ import { useSingleFlight } from './useSingleFlight.js';
 
 const MAX_ITEMS = 20;
 
-function ItemEditor({ item, index, storage, pairs, errors, onChange, onRemove, canRemove }) {
+function ItemEditor({
+  item,
+  index,
+  storage,
+  pairs,
+  errors,
+  onChange,
+  onDictateName,
+  onRemove,
+  canRemove,
+}) {
   const uid = useId();
   const set = (patch) => onChange({ ...item, ...patch });
   const err = (field) => messageFor(errors[`items.${index}.${field}`]);
@@ -54,6 +65,10 @@ function ItemEditor({ item, index, storage, pairs, errors, onChange, onRemove, c
         maxLength={DONATION_LIMITS.itemNameMax}
         error={err('name')}
         onChange={(e) => set({ name: e.target.value })}
+      />
+      <VoiceInputButton
+        fieldLabel={`${FORM_LABELS.itemName}, ${legend}`}
+        onTranscript={onDictateName}
       />
       <div>
         <label htmlFor={`${uid}-category`} className="block font-medium text-ink">
@@ -359,6 +374,7 @@ export function DonationForm({ activeRules, declaration, onSubmit, busy = false,
         <div className="min-w-0 space-y-5">
           <FormCard title={FORM_LABELS.sectionItems}>
             <PhotoPicker value={photos} onChange={setPhotos} error={err('photos')} />
+            <VoiceInputNotice />
             {form.items.map((item, index) => (
               <ItemEditor
                 // Items have no stable id before posting; the index is the identity.
@@ -371,6 +387,14 @@ export function DonationForm({ activeRules, declaration, onSubmit, busy = false,
                 errors={errors}
                 canRemove={form.items.length > 1}
                 onChange={(next) => setItem(index, next)}
+                onDictateName={(text) =>
+                  setForm((f) => ({
+                    ...f,
+                    items: f.items.map((it, i) =>
+                      i === index ? { ...it, name: appendDictation(it.name, text) } : it,
+                    ),
+                  }))
+                }
                 onRemove={() => set({ items: form.items.filter((_, i) => i !== index) })}
               />
             ))}
@@ -469,14 +493,29 @@ export function DonationForm({ activeRules, declaration, onSubmit, busy = false,
             <fieldset className="space-y-3">
               <legend className="font-semibold text-ink">{FORM_LABELS.address}</legend>
               {['line1', 'landmark', 'city', 'state', 'postalCode'].map((field) => (
-                <TextField
-                  key={field}
-                  label={FORM_LABELS.addressFields[field]}
-                  optional={field === 'landmark'}
-                  value={form.address[field]}
-                  error={err(`address.${field}`)}
-                  onChange={(e) => set({ address: { ...form.address, [field]: e.target.value } })}
-                />
+                <div key={field}>
+                  <TextField
+                    label={FORM_LABELS.addressFields[field]}
+                    optional={field === 'landmark'}
+                    value={form.address[field]}
+                    error={err(`address.${field}`)}
+                    onChange={(e) => set({ address: { ...form.address, [field]: e.target.value } })}
+                  />
+                  {field === 'landmark' && (
+                    <VoiceInputButton
+                      fieldLabel={FORM_LABELS.addressFields.landmark}
+                      onTranscript={(text) =>
+                        setForm((f) => ({
+                          ...f,
+                          address: {
+                            ...f.address,
+                            landmark: appendDictation(f.address.landmark, text),
+                          },
+                        }))
+                      }
+                    />
+                  )}
+                </div>
               ))}
               <div className="grid grid-cols-2 gap-3">
                 <TextField
@@ -502,6 +541,12 @@ export function DonationForm({ activeRules, declaration, onSubmit, busy = false,
               error={err('notes')}
               onChange={(e) => set({ notes: e.target.value })}
             />
+            <VoiceInputButton
+              fieldLabel={FORM_LABELS.notes}
+              onTranscript={(text) =>
+                setForm((f) => ({ ...f, notes: appendDictation(f.notes, text) }))
+              }
+            />
           </FormCard>
         </div>
         <FormCard title={FORM_LABELS.sectionReview} delay={120} className="lg:sticky lg:top-6">
@@ -517,7 +562,7 @@ export function DonationForm({ activeRules, declaration, onSubmit, busy = false,
               />
             </section>
           )}
-          <p className="text-sm text-ink-muted">{DISCLAIMER}</p>
+          <p className="text-sm text-ink-muted">{LABELS.disclaimer}</p>
           <Button
             type="submit"
             disabled={!postingAvailable || busy}

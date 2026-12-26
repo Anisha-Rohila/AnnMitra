@@ -4,7 +4,10 @@
  * - the real AnnMitra API (server/src/app.js) on E2E_API_PORT, configured for the client
  *   origin of `vite preview`;
  * - an outbox endpoint on E2E_OUTBOX_PORT so tests can read the emails the API "sent";
- * - a seeded admin account.
+ * - a seeded admin account;
+ * - the donation routes with the same dependencies as `server.js` (real `sharp`, the private
+ *   development-disk `donation-photos` store; these tests upload no photo). No food-safety rule is seeded or activated, so posting
+ *   stays refused exactly as in the real server.
  */
 import { createServer } from 'node:http';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
@@ -15,6 +18,7 @@ import { createLogger } from '../../server/src/config/logger.js';
 import { createMemoryMailer } from '../../server/src/config/mailer.js';
 import { createMemoryStorage } from '../../server/src/config/storage.js';
 import { createBackgroundSender } from '../../server/src/modules/auth/backgroundSend.js';
+import { createDonationDependencies } from '../../server/src/modules/donations/donationDependencies.js';
 import { seedAdmin } from '../../server/src/scripts/seedAdmin.js';
 import { E2E } from './constants.mjs';
 
@@ -39,11 +43,13 @@ const config = parseEnv({
 });
 const logger = createLogger({ logLevel: 'warn' });
 const mailer = createMemoryMailer();
+const donations = createDonationDependencies(config);
 const app = createApp({
   config,
   logger,
   emailSender: createBackgroundSender({ mailer, logger }),
   storage: createMemoryStorage(),
+  donations,
 });
 await seedAdmin(E2E.admin, { bcryptRounds: 4 });
 
@@ -56,6 +62,7 @@ process.stdout.write(`E2E stack ready on ${E2E.apiPort}\n`);
 
 const stop = async () => {
   api.close();
+  donations.photoSlots.close();
   outbox.close();
   await disconnectDB();
   await replSet.stop();

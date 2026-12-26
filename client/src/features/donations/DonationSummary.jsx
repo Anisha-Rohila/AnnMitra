@@ -1,11 +1,5 @@
-import { CATEGORY_LABELS, DISCLAIMER, LABELS, STORAGE_LABELS } from './copy.js';
+import { CATEGORY_LABELS, LABELS, STATUS_LABELS, STORAGE_LABELS } from './copy.js';
 import { Countdown } from './Countdown.jsx';
-
-const STATUS_LABELS = Object.freeze({
-  listed: 'Listed',
-  cancelled: 'Cancelled',
-  expired: 'Use-by time passed',
-});
 
 const ist = (iso) =>
   new Intl.DateTimeFormat('en-IN', {
@@ -52,7 +46,7 @@ export function DonationSummary({ donation, serverTime, receivedAt }) {
       {donation.status === 'listed' && (
         <Countdown safeUntil={donation.safeUntil} serverTime={serverTime} receivedAt={receivedAt} />
       )}
-      <p className="text-sm text-ink-muted">{DISCLAIMER}</p>
+      <p className="text-sm text-ink-muted">{LABELS.disclaimer}</p>
     </article>
   );
 }

@@ -2,23 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../components/ui/Button.jsx';
 import { Alert, Spinner } from '../../components/ui/Feedback.jsx';
 import { DonationSummary } from './DonationSummary.jsx';
-import { requestMessageFor } from './copy.js';
-import { useSingleFlight } from './useSingleFlight.js';
+import { LIST_LABELS, requestMessageFor } from './copy.js';
 
-export const LIST_LABELS = Object.freeze({
-  loading: 'Loading your listings',
-  empty: 'You have no listings yet.',
-  loadError: 'Your listings could not be loaded. Try again.',
-  retry: 'Try again',
-  cancel: 'Cancel listing',
-  confirm: 'Yes, cancel it',
-  keep: 'Keep it',
-  confirmText: 'Cancel this listing? This cannot be undone.',
-  cancelling: 'Cancelling…',
-  previous: 'Previous page',
-  next: 'Next page',
-  page: (page, pages) => `Page ${page} of ${pages}`,
-});
+export { LIST_LABELS };
+import { useSingleFlight } from './useSingleFlight.js';
 
 /**
  * "My donations" (PHASE-4 §8) as a presentational component: the data comes from

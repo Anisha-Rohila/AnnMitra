@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { LABELS } from './copy.js';
+import { COUNTDOWN_LABELS, LABELS } from './copy.js';
 
 /** Coarse steps announced to screen readers (PHASE-4 §8); the visible text updates each second. */
 const ANNOUNCE_STEPS_MS = [10, 30, 60].map((m) => m * 60_000);
@@ -16,8 +16,8 @@ export function formatRemaining(ms) {
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;
   const pad = (n) => String(n).padStart(2, '0');
-  if (hours > 0) return `${hours} h ${pad(minutes)} min`;
-  return `${minutes} min ${pad(seconds)} s`;
+  if (hours > 0) return COUNTDOWN_LABELS.hoursMinutes(hours, pad(minutes));
+  return COUNTDOWN_LABELS.minutesSeconds(minutes, pad(seconds));
 }
 
 /**
@@ -34,7 +34,9 @@ export function announceBound(ms) {
 
 /** "1 h", "3 h", "30 min" for an announce bound. */
 export function formatBound(ms) {
-  return ms >= HOUR_MS ? `${ms / HOUR_MS} h` : `${ms / 60_000} min`;
+  return ms >= HOUR_MS
+    ? COUNTDOWN_LABELS.hours(ms / HOUR_MS)
+    : COUNTDOWN_LABELS.minutes(ms / 60_000);
 }
 
 /**
@@ -62,7 +64,7 @@ export function Countdown({ safeUntil, serverTime, receivedAt, now = Date.now })
 
   const text = Number.isFinite(target) ? formatRemaining(remaining) : null;
   const announcement = text
-    ? `${LABELS.safeUntil}: less than ${formatBound(announceBound(remaining))} left`
+    ? COUNTDOWN_LABELS.announce(LABELS.safeUntil, formatBound(announceBound(remaining)))
     : LABELS.expired;
 
   return (

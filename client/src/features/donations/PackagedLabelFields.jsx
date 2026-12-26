@@ -44,12 +44,12 @@ export function PackagedLabelFields({ value, onChange, errors = {} }) {
         onChange={set('labelStorage')}
         error={errors.labelStorage}
         options={[
-          { value: '', label: 'Choose' },
+          { value: '', label: LABELS.chooseShort },
           ...LABEL_STORAGE_CONDITIONS.map((s) => ({ value: s, label: STORAGE_LABELS[s] })),
         ]}
       />
       <TextField
-        label="Batch number"
+        label={LABELS.batchNumber}
         value={value.batchNumber ?? ''}
         onChange={set('batchNumber')}
         error={errors.batchNumber}

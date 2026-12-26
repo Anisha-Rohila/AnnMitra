@@ -14,7 +14,13 @@ import {
   TextAreaField,
   TextField,
 } from '../../components/ui/Field.jsx';
-import { CATEGORY_LABELS, STORAGE_LABELS, messageFor } from './copy.js';
+import {
+  CATEGORY_LABELS,
+  STORAGE_LABELS,
+  messageFor,
+  BASIS_LABELS,
+  RULE_FORM_LABELS,
+} from './copy.js';
 
 const emptyCitation = () => ({
   source: '',
@@ -76,32 +82,31 @@ export function RuleForm({ baseRule = null, onSubmit, busy = false, serverError 
 
   return (
     <form noValidate onSubmit={submit} className="space-y-4">
-      <p className="text-sm text-ink-muted">
-        The rule is saved inactive. It changes nothing until it is activated separately with an
-        owner approval reference.
-      </p>
+      <p className="text-sm text-ink-muted">{RULE_FORM_LABELS.savedInactive}</p>
       {baseRule ? (
         <p className="font-medium">
-          New version for {CATEGORY_LABELS[baseRule.category]} · {STORAGE_LABELS[baseRule.storage]}
+          {RULE_FORM_LABELS.newVersionFor(
+            `${CATEGORY_LABELS[baseRule.category]} · ${STORAGE_LABELS[baseRule.storage]}`,
+          )}
         </p>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
           <SelectField
-            label="Food"
+            label={RULE_FORM_LABELS.food}
             value={form.category}
             error={err('category')}
             options={[
-              { value: '', label: 'Choose…' },
+              { value: '', label: RULE_FORM_LABELS.choose },
               ...ALL_FOOD_CATEGORIES.map((c) => ({ value: c, label: CATEGORY_LABELS[c] })),
             ]}
             onChange={(e) => set({ category: e.target.value })}
           />
           <SelectField
-            label="Storage"
+            label={RULE_FORM_LABELS.storage}
             value={form.storage}
             error={err('storage')}
             options={[
-              { value: '', label: 'Choose…' },
+              { value: '', label: RULE_FORM_LABELS.choose },
               ...ALL_STORAGE_CONDITIONS.map((s) => ({ value: s, label: STORAGE_LABELS[s] })),
             ]}
             onChange={(e) => set({ storage: e.target.value })}
@@ -109,24 +114,24 @@ export function RuleForm({ baseRule = null, onSubmit, busy = false, serverError 
         </div>
       )}
       <SelectField
-        label="Basis"
+        label={RULE_FORM_LABELS.basis}
         value={form.basis}
         error={err('basis')}
         options={[
-          { value: '', label: 'Choose…' },
+          { value: '', label: RULE_FORM_LABELS.choose },
           ...ALL_RULE_BASES.map((b) => ({
             value: b,
             label:
               b === RULE_BASIS.LABEL_USE_BY_DATE
-                ? 'Label Use-by / Expiry date'
-                : 'Hours since preparation',
+                ? BASIS_LABELS.label_use_by_date
+                : BASIS_LABELS.max_hours_since_preparation,
           })),
         ]}
         onChange={(e) => set({ basis: e.target.value })}
       />
       {form.basis === RULE_BASIS.MAX_HOURS_SINCE_PREPARATION && (
         <TextField
-          label="Maximum hours"
+          label={RULE_FORM_LABELS.maxHours}
           type="number"
           inputMode="decimal"
           value={form.maxHours}
@@ -136,35 +141,35 @@ export function RuleForm({ baseRule = null, onSubmit, busy = false, serverError 
       )}
       {form.citations.map((c, i) => (
         <fieldset key={i} className="space-y-2 rounded-xl border border-line p-3">
-          <legend className="px-1 font-medium">Citation {i + 1}</legend>
+          <legend className="px-1 font-medium">{RULE_FORM_LABELS.citation(i + 1)}</legend>
           <TextField
-            label="Source"
+            label={RULE_FORM_LABELS.source}
             value={c.source}
             error={err(`citations.${i}.source`)}
             onChange={(e) => setCitation(i, { source: e.target.value })}
           />
           <TextField
-            label="Exact provision"
+            label={RULE_FORM_LABELS.provision}
             value={c.provision}
             error={err(`citations.${i}.provision`)}
             onChange={(e) => setCitation(i, { provision: e.target.value })}
           />
           <TextField
-            label="Published on"
+            label={RULE_FORM_LABELS.publishedOn}
             type="date"
             value={c.publishedOn}
             error={err(`citations.${i}.publishedOn`)}
             onChange={(e) => setCitation(i, { publishedOn: e.target.value })}
           />
           <TextField
-            label="Official URL (https)"
+            label={RULE_FORM_LABELS.url}
             type="url"
             value={c.url}
             error={err(`citations.${i}.url`)}
             onChange={(e) => setCitation(i, { url: e.target.value })}
           />
           <CheckboxField
-            label="Binding regulation (not guidance)"
+            label={RULE_FORM_LABELS.binding}
             checked={c.binding}
             onChange={(e) => setCitation(i, { binding: e.target.checked })}
           />
@@ -177,10 +182,10 @@ export function RuleForm({ baseRule = null, onSubmit, busy = false, serverError 
         disabled={form.citations.length >= 5}
         onClick={() => set({ citations: [...form.citations, emptyCitation()] })}
       >
-        Add citation
+        {RULE_FORM_LABELS.addCitation}
       </Button>
       <TextAreaField
-        label="Rationale"
+        label={RULE_FORM_LABELS.rationale}
         value={form.rationale}
         error={err('rationale')}
         onChange={(e) => set({ rationale: e.target.value })}
@@ -191,7 +196,7 @@ export function RuleForm({ baseRule = null, onSubmit, busy = false, serverError 
         </p>
       )}
       <Button type="submit" loading={busy}>
-        Save inactive rule
+        {RULE_FORM_LABELS.save}
       </Button>
     </form>
   );

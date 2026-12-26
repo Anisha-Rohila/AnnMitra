@@ -1,17 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { currentDeclarationVersion, DECLARATION_VERSIONS } from '@annmitra/shared';
 import { Alert, PageHeading } from '../../components/ui/Feedback.jsx';
 import { Button } from '../../components/ui/Button.jsx';
 import { DonationForm } from './DonationForm.jsx';
 import * as rulesApi from './rulesApi.js';
-import { requestMessageFor } from './copy.js';
+import { POST_FOOD_LABELS, requestMessageFor } from './copy.js';
 
-export const POST_FOOD_LABELS = Object.freeze({
-  title: 'Post surplus food',
-  lead: 'Three quick steps: photos and items, storage and timing, then pickup details.',
-  loading: 'Loading food rules…',
-  retry: 'Try again',
-});
+export { POST_FOOD_LABELS };
 
 /** The current approved declaration, or null. Comes only from shared code (ADR-0015 D9). */
 export function approvedDeclaration(versions = DECLARATION_VERSIONS) {
@@ -30,6 +26,7 @@ export function approvedDeclaration(versions = DECLARATION_VERSIONS) {
  * @param {{ api?: Pick<typeof rulesApi, 'fetchActiveRules'>, declarations?: object }} props
  */
 export function PostFoodPage({ api = rulesApi, declarations = DECLARATION_VERSIONS }) {
+  useTranslation(); // re-render on a language change: the copy is read live
   const rules = useQuery({
     queryKey: ['food-safety-rules', 'active'],
     queryFn: api.fetchActiveRules,

@@ -32,7 +32,7 @@ function allCopy() {
 describe('copy (ADR-0015 D15)', () => {
   it.each(allCopy())('%s', (text) => {
     // "safety" appears only in the required disclaimer; food is never called safe or checked.
-    const withoutDisclaimer = text.replace(copy.DISCLAIMER, '');
+    const withoutDisclaimer = text.replace(copy.LABELS.disclaimer, '');
     expect(withoutDisclaimer).not.toMatch(/\bsafe\b|safe to eat|safe until|safe time/i);
     expect(withoutDisclaimer).not.toMatch(/\b(certified|verified safe|approved food)\b/i);
     // AnnMitra records an admin-entered approval reference; it verifies nothing (PHASE-4-PLAN §28).
@@ -55,7 +55,7 @@ describe('copy (ADR-0015 D15)', () => {
 
   it('presents Best Before as not used, and the disclaimer exactly', () => {
     expect(copy.LABELS.bestBefore).toMatch(/not used to decide eligibility/);
-    expect(copy.DISCLAIMER).toBe(
+    expect(copy.LABELS.disclaimer).toBe(
       'Donor-declared. AnnMitra does not inspect, test, certify or guarantee food safety.',
     );
   });
@@ -228,8 +228,8 @@ describe('SafetyCheckResult', () => {
   it('an ok result shows the disclaimer and does not call the food safe', () => {
     render(<SafetyCheckResult result={{ ok: true, errors: [] }} />);
     const status = screen.getByRole('status');
-    expect(status).toHaveTextContent(copy.DISCLAIMER);
-    expect(status.textContent.replace(copy.DISCLAIMER, '')).not.toMatch(/\bsafe\b/i);
+    expect(status).toHaveTextContent(copy.LABELS.disclaimer);
+    expect(status.textContent.replace(copy.LABELS.disclaimer, '')).not.toMatch(/\bsafe\b/i);
   });
 
   it('renders nothing without a result and de-duplicates repeated messages', () => {

@@ -61,7 +61,7 @@ export function PhotoPicker({ value, onChange, error }) {
             {previews[index] && (
               <img
                 src={previews[index]}
-                alt={`Photo ${index + 1} preview`}
+                alt={LABELS.photoPreview(index + 1)}
                 className="aspect-[4/3] w-full rounded-2xl bg-panel object-cover motion-safe:animate-[rise_0.3s_ease-out]"
               />
             )}

@@ -3,7 +3,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { axeViolations } from '../../test/axe.js';
 import { DonationList, LIST_LABELS } from './DonationList.jsx';
-import { REQUEST_FAILED } from './copy.js';
+import { LABELS } from './copy.js';
 
 const item = (id, status = 'listed') => ({
   id,
@@ -125,7 +125,7 @@ describe('DonationList', () => {
       );
       await userEvent.click(screen.getByRole('button', { name: LIST_LABELS.cancel }));
       await userEvent.click(screen.getByRole('button', { name: LIST_LABELS.confirm }));
-      expect(await screen.findByRole('alert')).toHaveTextContent(REQUEST_FAILED);
+      expect(await screen.findByRole('alert')).toHaveTextContent(LABELS.requestFailed);
       expect(screen.queryByText('Check this field.')).not.toBeInTheDocument();
     },
   );

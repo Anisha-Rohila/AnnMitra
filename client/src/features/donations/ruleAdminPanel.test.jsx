@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import { axeViolations } from '../../test/axe.js';
 import { PANEL_LABELS, RuleAdminPanel } from './RuleAdminPanel.jsx';
-import { REQUEST_FAILED } from './copy.js';
+import { LABELS } from './copy.js';
 
 const binding = {
   source: 'FIXTURE source',
@@ -172,7 +172,7 @@ describe('RuleAdminPanel', () => {
     await userEvent.click(within(rowFor(rows, 'Refrigerated')).getByRole('button'));
     await userEvent.click(screen.getByRole('button', { name: PANEL_LABELS.deactivate }));
     await userEvent.click(screen.getByRole('button', { name: PANEL_LABELS.confirmDeactivate }));
-    expect(await screen.findByText(REQUEST_FAILED)).toBeInTheDocument();
+    expect(await screen.findByText(LABELS.requestFailed)).toBeInTheDocument();
     expect(screen.queryByText('Check this field.')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: PANEL_LABELS.confirmDeactivate })).toBeEnabled();
   });

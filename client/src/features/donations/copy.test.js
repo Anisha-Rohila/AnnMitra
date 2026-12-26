@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DONATION_VALIDATION_CODES, RULE_LIMITS } from '@annmitra/shared';
-import { REQUEST_FAILED, messageFor, requestMessageFor } from './copy.js';
+import { LABELS, messageFor, requestMessageFor } from './copy.js';
 
 describe('Phase 4 messages', () => {
   it('gives every code the donation and rule APIs return a specific message', () => {
@@ -31,8 +31,8 @@ describe('Phase 4 messages', () => {
   });
 
   it('never uses the field fallback for a whole request', () => {
-    expect(requestMessageFor('NETWORK_ERROR')).toBe(REQUEST_FAILED);
-    expect(requestMessageFor(undefined)).toBe(REQUEST_FAILED);
+    expect(requestMessageFor('NETWORK_ERROR')).toBe(LABELS.requestFailed);
+    expect(requestMessageFor(undefined)).toBe(LABELS.requestFailed);
     expect(requestMessageFor('DONATION_STATE_CONFLICT')).toMatch(/already been cancelled/);
     expect(requestMessageFor('UPLOAD_TIMEOUT')).toMatch(/took too long to upload/);
     expect(messageFor(undefined)).toBeUndefined();

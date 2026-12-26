@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '../../components/ui/Button.jsx';
 import { Alert, Spinner } from '../../components/ui/Feedback.jsx';
-import { CATEGORY_LABELS, STORAGE_LABELS, requestMessageFor } from './copy.js';
+import { CATEGORY_LABELS, STORAGE_LABELS, requestMessageFor, PANEL_LABELS } from './copy.js';
+
+export { PANEL_LABELS };
 import { RuleActivationForm } from './RuleActivationForm.jsx';
 import { RuleForm } from './RuleForm.jsx';
 import { RuleHistory } from './RuleHistory.jsx';
@@ -11,24 +13,6 @@ import * as rulesApi from './rulesApi.js';
 
 /** Shared with any page that shows rules, so a change here refreshes it too. */
 export const RULES_QUERY_KEY = Object.freeze(['admin', 'food-safety-rules']);
-
-export const PANEL_LABELS = Object.freeze({
-  loading: 'Loading food-safety rules',
-  loadError: 'The rules could not be loaded. Try again.',
-  retry: 'Try again',
-  newRule: 'New rule',
-  newVersion: 'New version',
-  activate: 'Activate…',
-  deactivate: 'Deactivate',
-  confirmDeactivate: 'Yes, deactivate',
-  keep: 'Keep active',
-  deactivateText:
-    'Deactivate this rule? Donors will not be able to post this food and storage until another version is activated.',
-  close: 'Close',
-  created: 'Saved as an inactive rule.',
-  activated: 'Rule activated.',
-  deactivated: 'Rule deactivated.',
-});
 
 const describe = (rule) =>
   `${CATEGORY_LABELS[rule.category] ?? rule.category} · ${STORAGE_LABELS[rule.storage] ?? rule.storage} · v${rule.version}`;
@@ -103,7 +87,7 @@ export function RuleAdminPanel({ api = rulesApi }) {
     <section aria-labelledby="rule-admin-heading" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="rule-admin-heading" className="text-lg font-semibold">
-          Food-safety rules
+          {PANEL_LABELS.heading}
         </h2>
         <Button onClick={() => open('create', null)} disabled={busy || mode === 'create'}>
           {PANEL_LABELS.newRule}

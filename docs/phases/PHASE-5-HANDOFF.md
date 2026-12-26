@@ -24,6 +24,8 @@ Status: **review only.** No Phase 5 code exists and none was written. Companion 
 | Donor export, orphan report | Service functions only, not mounted; report-only, no deletion                                                        |
 | Donation photos             | Private `donation-photos` store; Cloudinary path never exercised against a real account; real phone photos untested  |
 | Runtime                     | Verified locally on Node 22.24.0 and 26.15.1 (Windows); CI (ubuntu, Node 22) passes on `main`                        |
+| Donor voice input           | Built and tested with a mocked Web Speech API (PHASE-4-PLAN §49.1); never tried on real browsers or devices          |
+| Phase 4 copy                | In the i18n catalogue, English only; Hindi and Punjabi need reviewed drafts (ADR-0009)                               |
 
 ## 3. Blocked
 

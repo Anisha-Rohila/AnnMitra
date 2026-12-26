@@ -1,5 +1,5 @@
 import { Alert } from '../../components/ui/Feedback.jsx';
-import { DISCLAIMER, messageFor } from './copy.js';
+import { LABELS, messageFor } from './copy.js';
 
 /**
  * Presents a `checkDonationSafety` result (shared, PHASE-4 §4) as guidance. The server decides;
@@ -13,8 +13,8 @@ export function SafetyCheckResult({ result, itemNames = [] }) {
   if (result.ok) {
     return (
       <Alert tone="info">
-        <p>Within the limits of the current rules.</p>
-        <p className="mt-1 text-sm">{DISCLAIMER}</p>
+        <p>{LABELS.withinLimits}</p>
+        <p className="mt-1 text-sm">{LABELS.disclaimer}</p>
       </Alert>
     );
   }
