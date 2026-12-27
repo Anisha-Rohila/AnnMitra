@@ -6,11 +6,11 @@ implementation is on `main`, merged from branch `phase-4` (see PHASE-4-PLAN §40
 release-readiness report); it is not authorised for pilot or production use.** Scope:
 ARCHITECTURE §13 row 4, REQUIREMENTS §5, ARCHITECTURE §6–§8. Decisions and the FSSAI research:
 [ADR-0015](../decisions/0015-phase-4-food-safety-and-donations.md) (proposed, revision 4), which
-is authoritative where the two differ. All items in ADR-0015 §8, except items 1, 2, 3, 5, 6, 7 and
-8, remain **owner approval pending**. P1 was rejected by the owner on 2026-12-26 (item 2), which
-withdraws C1 (item 3); the seven approved categories are unchanged. The remaining
-recommendations (hold C2–C4 inactive and unseeded, all pilot blockers) are proposals only. D16 rule
-administration (item 7) was approved 2026-12-21.
+is authoritative where the two differ. Every item in ADR-0015 §8 now has an owner decision (items 4
+and 9 on 2026-12-26); the record itself stays Proposed. P1 was rejected by the owner on 2026-12-26
+(item 2), which withdraws C1 (item 3); the seven approved categories are unchanged. C2, C3 and C4
+are each held inactive and unseeded (item 4), every pilot blocker is confirmed as mandatory (item
+9), and Q20 remains undecided. D16 rule administration (item 7) was approved 2026-12-21.
 Approving this document is documentation approval, not legal approval or launch authorisation.
 After revision 4, the owner approved the Use-by cut-off `start_of_day` (2026-12-22, ADR-0015 §8
 item 6), and D17 Option A (2026-12-24, ADR-0015 §8 item 8): `ip: 'system'`, with no actor, for
@@ -374,7 +374,7 @@ end-to-end 7) plus the new tests.
 
 ## 14. Known limitations (expected at approval)
 
-- Under the ADR-0015 §8 recommendations (C1 withdrawn, C2–C4 held), **nothing can be posted in any
+- With C1 withdrawn and C2–C4 held (owner decisions, 2026-12-26), **nothing can be posted in any
   deployed environment**: the declaration `2026-12-v1` exists, but no rule is active. If C2–C4 are
   later approved and activated, sealed packaged food with a Use-by date is the only postable food.
   Cooked meals, rice, roti/bread, sweets, unpackaged dairy, raw produce, hot-held, chilled or frozen
@@ -418,7 +418,7 @@ once items 1 and 7 of ADR-0015 §8 are approved; the sweeper and seed script als
 | Photo validation, `sharp`     | §6, §9, ADR D5   | Byte sniffing, HEIC refusal, re-encode, metadata removal, private namespace   | Production: ADR-0014 ClamAV and live Cloudinary (Phase 11)                                   |
 | Donor declaration             | ADR D9           | `2026-12-v1` (college project), text shown first, version stored, hash pinned | Legal review of the text before any real pilot (Q13, Q17, Q19)                               |
 | Expiry and dates              | §4, §7, ADR D10  | Cut-off as injected policy (PLAN §7.2), Best Before ignored, countdown        | Cut-off `start_of_day` approved 2026-12-22 (§8 item 6); sweeper audit needs item 8 (D17)     |
-| Rule administration           | §6, §10, ADR D16 | Inactive create, versions, activation with citation and approval reference    | Any real rule: §8 item 4 (C2–C4 recommended hold); seed script needs item 8                  |
+| Rule administration           | §6, §10, ADR D16 | Inactive create, versions, activation with citation and approval reference    | Any real rule: §8 item 4 (C2–C4 held by the owner, 2026-12-26); seed script needs item 8     |
 | Audit logging                 | §9, ADR D17      | All actions with request context                                              | `ip: 'system'` actions need item 8                                                           |
 | Tests                         | §11              | All suites, with fixtures only                                                | Sweeper-audit, seed-script and `ip: 'system'` tests need item 8                              |
 | Failure conditions            | §4, §12 item 3   | Fail closed: no rule, no declaration, every validation code                   | —                                                                                            |
