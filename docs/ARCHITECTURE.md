@@ -23,6 +23,12 @@ Scope: [REQUIREMENTS.md](REQUIREMENTS.md). Rationale: [decisions/](decisions/REA
                                                                     transactions)     email)
 ```
 
+> **Phase 5 (ADR-0016, accepted 2026-12-27; implementation uncommitted):** Socket.IO is
+> **deferred**. Phase 5 clients poll REST every 15 seconds and notifications carry ids only. No
+> sweeper or job is scheduled: the allocator, offer timeout and expiry are callable functions
+> (tests and the manual `npm run allocation:run -w server`, refused in production) until the
+> owner authorises scheduling.
+
 - **Monorepo** with npm workspaces: `client/`, `server/`, `shared/`.
 - `shared/` (ES modules) holds roles, status enums, config keys and Zod schemas used by
   both client and server.
@@ -48,21 +54,37 @@ Two-layer authorization on every protected request:
 
 ```
 Donation listed ── FoodSafetyRule validation ──► Tier HUMAN (verified NGOs)
-                                                    │ 3 attempts exhausted / no feasible NGO /
-                                                    │ checklist failed / safe-until passed / admin
+                                                    │ still human-safe, but 3 attempts exhausted /
+                                                    │ no feasible NGO / NGO rejection / excess /
+                                                    │ admin
                                                     ▼
-                                       Tier ANIMAL — only if animal tier ENABLED and an
-                                       active vet-approved AnimalFoodRule passes (fail-closed)
-                                                    │ otherwise / 3 attempts exhausted
+                                       Tier ANIMAL — only food still safe for people, only if
+                                       the animal tier is ENABLED, a fresh safety re-check passes
+                                       and an active vet-approved AnimalFoodRule passes
+                                       (fail-closed)
+                                                    │ not human-safe at any point (checklist
+                                                    │ failed / safe-until passed): skips ANIMAL;
+                                                    │ also: not eligible / 3 attempts exhausted
                                                     ▼
-                                       Tier SOIL (compost partners)
-                                                    │ 3 attempts exhausted
+                                       Tier SOIL (compost partners; only if confirmed
+                                       compostable and free from relevant contamination)
+                                                    │ not compostable / 3 attempts exhausted
                                                     ▼
-                                       Escalated to admin (status `unallocated`)
+                                       Appropriate disposal, escalated to admin
+                                       (status `unallocated`)
 
 Every tier change ⇒ one append-only WasteRoute record.
 ```
 
+- Phasing (owner decision 2026-12-26): Phase 5 implements only Tier HUMAN; an exhausted human tier
+  becomes `unallocated` for admin, with no automatic next tier, and a failed safety re-check becomes
+  `review_required` (ADR-0016, accepted 2026-12-27). The ANIMAL, SOIL and disposal steps are
+  Phase 7.
+- Owner-confirmed direction (2026-12-26, REQUIREMENTS §2; not implemented): the animal tier is an
+  alternative channel for **human-safe** food only; food unsafe for people never goes to animals.
+  The diagram was corrected on that date (it had routed "checklist failed / safe-until passed" food
+  to the animal tier). Street animals and responsible local feeders are a direction, not a model
+  yet (PHASE-5-PLAN §13).
 - **Animal tier is disabled** until at least one AnimalFoodRule is active with a qualified
   veterinarian's name, registration number, approval date and review date (ADR-0007).
 - **Fail-closed rule engine:** any required donation field unknown ⇒ not eligible.
@@ -107,6 +129,9 @@ If the filter leaves no candidates, the tier is skipped immediately.
 - Offers are **sequential**: rank 1 first; on decline/timeout, next rank.
 - Feasibility and filters are **recomputed before every attempt** (time is passing).
 - On tier exhaustion ⇒ next tier (§3). Radius expansion is **off by default** (configurable).
+  **Phase 5 (ADR-0016 decision 2):** human tier only; exhaustion makes the donation
+  `unallocated` for admin view, with **no** automatic next tier. Attempts are counted per
+  `allocationRound` (decision 19).
 - Acceptance runs in a **MongoDB transaction** with conditional updates (no double-accept).
 - A **sweeper** (every 30 s) processes expired offers, expired donations and pickup no-shows
   with atomic `findOneAndUpdate` on indexed time fields — restart-safe and multi-instance safe.
@@ -182,14 +207,14 @@ After an NGO/partner accepts:
 |---|---|---|
 | User | name, email (normalised), phone (E.164, not unique until phone verification exists), passwordHash, passwordChangedAt, role, partnerType?, organization, language, location, reliabilityScore, standing, pausedUntil, badges[], vehicleCapacityKg, isEmailVerified, idVerification? (volunteers) | email unique, location 2dsphere, role+standing, idVerification.status+submittedAt (volunteers only) |
 | Organization | name, type, registrationNo, fssaiNo, owner, verification{status, documents[], submittedAt, reviewedAt, reviewedBy, rejectionReason}, address, location, dailyCapacityServings, beneficiaryCount, acceptsTiers[], dietaryAccepts[], selfPickupEnabled | owner unique, location 2dsphere, type+verification.status, verification.status+verification.submittedAt |
-| Donation | donor, items[] (name, category, diet, ingredientFlags, qty), servings, estKg, allergens[], preparedAt, safeUntil, storage, photos[], declaration{version,at}, pickupWindow, location, status, currentTier, matchedOrg | location 2dsphere, status+safeUntil |
-| Offer | donation, tier, recipientType, recipientUser/Org, score, factors{D,C,U,R,N}, rank, attempt, status, expiresAt, respondedAt | status+expiresAt, donation |
+| Donation | donor, items[] (name, category, diet, ingredientFlags, qty), servings, estKg, allergens[], preparedAt, safeUntil, storage, photos[], declaration{version,at}, pickupWindow, location, status, currentTier. **Phase 5 (ADR-0016):** statuses add accepted, review_required, unallocated; fields allocationRound (≥ 1, default 1), acceptedAt, acceptedOrganization, reviewRequiredAt, unallocatedAt, lastAllocationAt;, matchedOrg | location 2dsphere, status+safeUntil |
+| Offer | donation, tier, recipientType, recipientUser/Org, score, factors{D,C,U,R,N}, rank, attempt, status, expiresAt, respondedAt. **Phase 5 (ADR-0016 §5.1):** adds allocationRound, distanceKm, closedAt, closedReason, declineReason, declineNote; statuses open, accepted, declined, expired, withdrawn, closed_safety_review | status+expiresAt, donation; Phase 5: donation unique where status open, donation+organization+allocationRound |
 | Pickup | donation, offer, carrierType (volunteer/ngo_self), carrier, destinationOrg, status, pickupOtpHash, deliveryOtpHash, checklist{}, proofPhotos[], stage timestamps, timeliness | carrier+status, status+windowEnd |
 | WasteRoute | donation, fromTier, toTier, reason, decidedBy, animalRule+ruleVersion, destinationOrg, kg | donation, toTier+createdAt |
 | AnimalFoodRule | species, allowedCategories[], forbiddenFlags[], maxHoursSincePrep, allowedStorage[], vet{name,regNo,qualification}, approvedAt, reviewBy, version, active | active+species |
 | FoodSafetyRule | category, storage, maxHours, citation, version, active | category+storage |
 | Report | type, reporter, subject, description, photos[], status, resolution, reviewedBy | status+type |
-| Notification | user, type, i18nKey, params, link, readAt | user+readAt |
+| Notification | user, type, i18nKey, params, link, readAt. **Phase 5 (ADR-0016 §10):** user, type, ref, donation, offer?, readAt — ids only; `ref` = offer id or `<donationId>:<allocationRound>` | user+readAt; Phase 5: user+type+ref unique, user+createdAt |
 | AuditLog | actor?, action, entity, entityId, before?, after?, ip, createdAt — append-only: update and delete hooks throw | entity+entityId, actor, action+createdAt |
 | ReliabilityEvent | user, event, delta, scoreAfter, ref (append-only) | user+createdAt |
 | ReviewCase | subject user/org, reason (reliability_pause / safety_reports), status, notes, resolvedBy | status |
@@ -252,8 +277,9 @@ Authentication follows ADR-0003 as refined by ADR-0013. The full Phase 1 contrac
 - Uploads: type + size checked, stored on Cloudinary.
 - Pickup and delivery handover OTPs (Phase 6) are hashed, short-lived and attempt-limited.
   They are not SMS authentication codes, which remain deferred.
-- Socket.IO (Phase 5) authenticates the handshake with the access JWT, reusing the Phase 1
-  token verifier and session check; per-user and per-role rooms.
+- Socket.IO (deferred by ADR-0016 decision 7; Phase 5 polls REST every 15 seconds) would
+  authenticate the handshake with the access JWT, reusing the Phase 1 token verifier and session
+  check; per-user and per-role rooms.
 - Exact addresses/phones revealed only to matched parties.
 - Central error handler (no stack traces in production); pino logs without personal data.
 - Secrets only in `.env` (git-ignored); env validated at startup.
@@ -291,8 +317,8 @@ relied on. The admin settings screen will label them as provisional.
 | Area | Choice |
 |---|---|
 | Language | JavaScript (ES modules) |
-| Frontend | React 18, Vite, React Router 7 (ADR-0014 D1; was 6), TanStack Query 5, Zustand, React Hook Form + Zod, Tailwind CSS, Leaflet + OpenStreetMap, Socket.IO client, Framer Motion, react-i18next, vite-plugin-pwa, Recharts |
-| Backend | Node.js, Express, Mongoose, Socket.IO, Multer + Cloudinary, Nodemailer, Zod, helmet, cors, express-rate-limit, bcrypt, jsonwebtoken, pino |
+| Frontend | React 18, Vite, React Router 7 (ADR-0014 D1; was 6), TanStack Query 5, Zustand, React Hook Form + Zod, Tailwind CSS, Leaflet + OpenStreetMap, Socket.IO client (deferred in Phase 5, ADR-0016), Framer Motion, react-i18next, vite-plugin-pwa, Recharts |
+| Backend | Node.js, Express, Mongoose, Socket.IO (deferred in Phase 5, ADR-0016), Multer + Cloudinary, Nodemailer, Zod, helmet, cors, express-rate-limit, bcrypt, jsonwebtoken, pino |
 | Database | MongoDB Atlas (replica set — transactions) |
 | Testing | Vitest, Supertest, mongodb-memory-server (replica-set mode), React Testing Library, axe, Playwright end-to-end (ADR-0014 D4) |
 | Quality | ESLint, Prettier, GitHub Actions CI |
@@ -355,7 +381,7 @@ AnnMitra/
 | 2 | Warm Saffron design system, layouts, motion, i18n (en published; hi/pa drafts), auth UI, dashboard shells, PWA | Components, axe |
 | 3 | Organisations, documents, location picker, admin verification, SystemConfig admin | Verification permissions |
 | 4 | FSSAI check → FoodSafetyRule, donations, photos, declaration, voice input, timer, auto-expiry | Safety validator, expiry, state machine |
-| 5 | Allocation (priority, feasibility, scoring), Offers, timeouts, retries, Socket.IO notifications | Scoring, ordering, timeouts, race-free accept |
+| 5 | Allocation (priority, feasibility, scoring), Offers, timeouts, retries, notifications (15-second polling; Socket.IO deferred, ADR-0016) | Scoring, ordering, timeouts, race-free accept |
 | 6 | Pickups (volunteer + NGO self-pickup), OTP, checklist, reassignment, reliability + pause rule | Reliability deltas, pause, no-show, OTP security |
 | 7 | Zero-waste: AnimalFoodRule (vet gate), rule engine, WasteRoute, partner flows, compost | Fail-closed engine, tier gating |
 | 8 | Reports, review queues, ReviewCase, donor flagging | Review permissions |

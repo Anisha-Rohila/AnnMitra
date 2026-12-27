@@ -35,6 +35,8 @@ export default {
     security: 'Password',
     adminVerifications: 'Verifications',
     myDonations: 'My listings',
+    offers: 'Offers',
+    adminAllocation: 'Allocation',
     adminFoodSafetyRules: 'Food-safety rules',
     adminSettings: 'Settings',
     signIn: 'Sign in',
@@ -359,6 +361,9 @@ export default {
     FILE_TOO_LARGE: 'The file is larger than 5 MB.',
     STORAGE_UNAVAILABLE: 'Files cannot be stored right now. Please try again shortly.',
     CONFIG_READ_ONLY: 'This setting is derived by the system.',
+    OFFER_STATE_CONFLICT: 'This offer is no longer open.',
+    DONATION_STATE_CONFLICT: 'This donation changed. Reload and try again.',
+    SAFETY_RECHECK_FAILED: 'This food did not pass a safety re-check and is paused for review.',
   },
   validation: {
     REQUIRED: 'This field is required.',
@@ -400,6 +405,52 @@ export default {
    * machine-translated. Rules, tested in copy.test.js: never call food "safe", "verified",
    * "certified", "approved" or "checked"; Best Before is never a deadline.
    */
+  /** Phase 5 offers (ADR-0016). */
+  offers: {
+    title: 'Offers',
+    lead: 'Food offered to your organisation. This page refreshes every 15 seconds.',
+    loading: 'Loading offers',
+    loadError: 'Your offers could not be loaded. Try again.',
+    empty: 'You have no offers yet.',
+    servings: '{{n}} servings',
+    distance: '{{km}} km away',
+    accept: 'Accept',
+    decline: 'Decline',
+    confirmDecline: 'Decline offer',
+    back: 'Back',
+    working: 'Sending…',
+    reason: 'Reason',
+    noteOptional: 'Note (optional)',
+    noteRequiredLabel: 'Note (required)',
+    noteRequired: 'Add a note for this reason.',
+    statuses: {
+      open: 'Open',
+      accepted: 'Accepted',
+      declined: 'Declined',
+      expired: 'Timed out',
+      withdrawn: 'Withdrawn',
+      closed_safety_review: 'Closed for a safety review',
+    },
+    reasons: {
+      excess: 'We already have enough food',
+      no_capacity: 'No capacity right now',
+      logistics: 'We cannot collect it',
+      timing: 'The timing does not work',
+      quality_concern: 'Concern about the food',
+      other: 'Other',
+    },
+  },
+  allocation: {
+    title: 'Allocation',
+    lead: 'Donations by allocation status. Relisting needs a fresh passing safety re-check.',
+    status: 'Status',
+    loading: 'Loading donations',
+    loadError: 'The donations could not be loaded. Try again.',
+    empty: 'No donations in this status.',
+    round: 'Allocation round {{n}}',
+    relist: 'Relist',
+    relisting: 'Relisting…',
+  },
   donations: {
     categories: {
       cooked_meal: 'Cooked meal',
@@ -479,7 +530,7 @@ export default {
       CITATIONS_INVALID: 'Add between 1 and {{max}} citations.',
       REQUIRED: 'This is required.',
       DONATION_STATE_CONFLICT:
-        'This listing has already been cancelled or its use-by time has passed.',
+        'This listing can no longer be cancelled: an NGO accepted it, it was cancelled, or its use-by time passed.',
       NOT_FOUND: 'This listing no longer exists.',
       IDEMPOTENCY_KEY_REUSED:
         'This listing was already submitted with different details. Start a new listing.',
@@ -624,6 +675,9 @@ export default {
       listed: 'Listed',
       cancelled: 'Cancelled',
       expired: 'Use-by time passed',
+      accepted: 'Accepted by an NGO',
+      review_required: 'Paused for a safety review',
+      unallocated: 'No NGO available',
     },
     list: {
       loading: 'Loading your listings',
@@ -647,7 +701,7 @@ export default {
     },
     myDonations: {
       title: 'My listings',
-      lead: 'Your food listings, newest first. A listing can be cancelled while it is still listed.',
+      lead: 'Your food listings, newest first. A listing can be cancelled until an NGO accepts it.',
     },
     rulesPage: {
       title: 'Food-safety rules',

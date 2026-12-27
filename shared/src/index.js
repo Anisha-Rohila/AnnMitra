@@ -5,3 +5,4 @@ export * from './profile/index.js';
 export * from './organizations/index.js';
 export * from './systemConfig/index.js';
 export * from './donations/index.js';
+export * from './offers/index.js';

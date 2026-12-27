@@ -33,7 +33,7 @@ describe('Phase 4 messages', () => {
   it('never uses the field fallback for a whole request', () => {
     expect(requestMessageFor('NETWORK_ERROR')).toBe(LABELS.requestFailed);
     expect(requestMessageFor(undefined)).toBe(LABELS.requestFailed);
-    expect(requestMessageFor('DONATION_STATE_CONFLICT')).toMatch(/already been cancelled/);
+    expect(requestMessageFor('DONATION_STATE_CONFLICT')).toMatch(/can no longer be cancelled/);
     expect(requestMessageFor('UPLOAD_TIMEOUT')).toMatch(/took too long to upload/);
     expect(messageFor(undefined)).toBeUndefined();
     expect(messageFor('SOMETHING_NEW')).toBe('Check this field.');

@@ -2,6 +2,7 @@ import {
   AUTH_ERROR_CODES,
   DONATION_API_ERROR_CODES,
   DONATION_STATUS,
+  EXPIRABLE_STATUSES,
   ROLES,
   USE_BY_CUTOFF_POLICIES,
   USER_STANDING,
@@ -52,28 +53,30 @@ export function donorEligibility(user, organization = null) {
 }
 
 /**
- * Whether a listed donation has passed its donor-declared use-by time. Expiry happens at
- * `safeUntil` exactly (PHASE-4 §7). Pure. The sweeper that would act on it is not built (its
- * audit entry is allowed by ADR-0015 D17).
+ * Whether a donation in an expirable status has passed its donor-declared use-by time. Expiry
+ * happens at `safeUntil` exactly (PHASE-4 §7). Phase 5 widens it from `listed` to every
+ * `EXPIRABLE_STATUSES` entry (ADR-0016 decisions 11 and 16). Pure. No sweeper is scheduled
+ * (its audit entry is allowed by ADR-0015 D17).
  * @param {{ status?: string, safeUntil?: Date }} donation
  * @param {Date} now
  */
 export function isDueForExpiry(donation, now) {
   return (
-    donation?.status === DONATION_STATUS.LISTED &&
+    EXPIRABLE_STATUSES.includes(donation?.status) &&
     donation.safeUntil instanceof Date &&
     donation.safeUntil.getTime() <= now.getTime()
   );
 }
 
 /**
- * The MongoDB filter for the sweeper's conditional update (PHASE-4 §7). Matching only `listed`
- * documents makes expiry idempotent and safe with several instances: a document already
- * cancelled or expired never matches again.
+ * The MongoDB filter for expiry's conditional update (PHASE-4 §7, ADR-0016 §7). Matching only
+ * the expirable statuses makes expiry idempotent and safe with several instances: a document
+ * already cancelled or expired never matches again. Callers wrap both operators in
+ * `mongoose.trusted` (the Phase 0 `sanitizeFilter`).
  * @param {Date} now
  */
 export function expiryFilter(now) {
-  return { status: DONATION_STATUS.LISTED, safeUntil: { $lte: now } };
+  return { status: { $in: [...EXPIRABLE_STATUSES] }, safeUntil: { $lte: now } };
 }
 
 /**
@@ -125,6 +128,8 @@ export function donationToJSON(donation) {
     status: donation.status,
     cancelledAt: donation.cancelledAt ?? null,
     expiredAt: donation.expiredAt ?? null,
+    allocationRound: donation.allocationRound ?? 1,
+    acceptedAt: donation.acceptedAt ?? null,
     createdAt: donation.createdAt,
   };
 }

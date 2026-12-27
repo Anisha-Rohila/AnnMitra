@@ -88,6 +88,10 @@ export const DONATION_STATUS = Object.freeze({
   LISTED: 'listed',
   CANCELLED: 'cancelled',
   EXPIRED: 'expired',
+  // Phase 5 (ADR-0016 §4, decisions 2, 9 and 15–16).
+  ACCEPTED: 'accepted',
+  REVIEW_REQUIRED: 'review_required',
+  UNALLOCATED: 'unallocated',
 });
 export const ALL_DONATION_STATUSES = Object.freeze(Object.values(DONATION_STATUS));
 

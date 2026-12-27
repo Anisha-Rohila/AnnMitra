@@ -107,7 +107,7 @@ describe('DonationList', () => {
     );
     await userEvent.click(screen.getByRole('button', { name: LIST_LABELS.cancel }));
     await userEvent.click(screen.getByRole('button', { name: LIST_LABELS.confirm }));
-    expect(await screen.findByText(/already been cancelled/)).toBeInTheDocument();
+    expect(await screen.findByText(/can no longer be cancelled/)).toBeInTheDocument();
   });
 
   it.each(['NETWORK_ERROR', 'INTERNAL_ERROR', 'RATE_LIMITED'])(

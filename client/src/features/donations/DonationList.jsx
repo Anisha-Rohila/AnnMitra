@@ -1,3 +1,4 @@
+import { DONOR_CANCELLABLE_STATUSES } from '@annmitra/shared';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../components/ui/Button.jsx';
 import { Alert, Spinner } from '../../components/ui/Feedback.jsx';
@@ -98,7 +99,7 @@ export function DonationList({ state, data, onRetry, onCancel, onPage }) {
                 {requestMessageFor(cancelError.code)}
               </Alert>
             )}
-            {donation.status === 'listed' &&
+            {DONOR_CANCELLABLE_STATUSES.includes(donation.status) &&
               (confirming === donation.id ? (
                 <div
                   role="group"

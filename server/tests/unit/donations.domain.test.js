@@ -88,8 +88,11 @@ describe('expiry', () => {
     expect(isDueForExpiry({ status: 'listed', safeUntil: '2020-01-01' }, now)).toBe(false);
   });
 
-  it('builds an idempotent filter that only matches listed donations', () => {
-    expect(expiryFilter(now)).toEqual({ status: 'listed', safeUntil: { $lte: now } });
+  it('builds an idempotent filter that only matches the expirable statuses (ADR-0016 §7)', () => {
+    expect(expiryFilter(now)).toEqual({
+      status: { $in: ['listed', 'review_required', 'unallocated', 'accepted'] },
+      safeUntil: { $lte: now },
+    });
   });
 });
 

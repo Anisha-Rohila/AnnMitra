@@ -1,6 +1,9 @@
 # ADR-0005: Offer lifecycle defaults
 
-- Status: Accepted (2026-12-20)
+- Status: Accepted (2026-12-20). Amended by
+  [ADR-0016](0016-phase-5-human-tier-allocation-and-offers.md) (accepted 2026-12-27) for Phase 5
+  only: no automatic next tier; an exhausted human tier becomes `unallocated` for admin, with
+  attempts counted per `allocationRound`.
 - Supersedes the earlier proposal of a 10-minute timeout, 5 attempts and 1.5× radius expansion.
 
 ## Decision

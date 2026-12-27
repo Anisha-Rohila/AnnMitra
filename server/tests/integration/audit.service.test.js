@@ -157,12 +157,24 @@ describe('recordAudit', () => {
       (action) => !AUDIT_SYSTEM_IP_ACTIONS.includes(action),
     );
 
-    it('is allowed for exactly admin.seeded, donation.expired and food_safety_rule.created', () => {
+    it("is allowed for exactly D17's three and ADR-0016's four approved actions (seven)", () => {
       expect([...AUDIT_SYSTEM_IP_ACTIONS].sort()).toEqual([
         'admin.seeded',
         'donation.expired',
+        'donation.recheck_failed',
+        'donation.unallocated',
         'food_safety_rule.created',
+        'offer.created',
+        'offer.expired',
       ]);
+      for (const action of [
+        'offer.accepted',
+        'offer.declined',
+        'donation.relisted',
+        'donation.cancelled',
+      ]) {
+        expect(OTHER_ACTIONS).toContain(action);
+      }
       expect(Object.isFrozen(AUDIT_SYSTEM_IP_ACTIONS)).toBe(true);
       expect(OTHER_ACTIONS).toContain(AUDIT_ACTIONS.DONATION_CANCELLED);
     });

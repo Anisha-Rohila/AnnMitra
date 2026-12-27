@@ -1241,7 +1241,9 @@ describe('expiry write side, D17 (not wired, not scheduled)', () => {
 
   it('API contract: every donation response has exactly the documented fields', async () => {
     const DONATION_FIELDS = [
+      'acceptedAt',
       'address',
+      'allocationRound',
       'cancelledAt',
       'createdAt',
       'declaration',

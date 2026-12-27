@@ -49,3 +49,39 @@ describe('drafts (ADR-0009)', () => {
     );
   });
 });
+
+describe('Phase 5 copy (ADR-0016) in every locale', () => {
+  const PHASE5 = (dict) =>
+    [
+      ...keysOf(dict.offers ?? {}, 'offers.'),
+      ...keysOf(dict.allocation ?? {}, 'allocation.'),
+      ...['nav.offers', 'nav.adminAllocation'].filter(
+        (k) => dict.nav?.[k.split('.')[1]] !== undefined,
+      ),
+      ...['OFFER_STATE_CONFLICT', 'DONATION_STATE_CONFLICT', 'SAFETY_RECHECK_FAILED']
+        .filter((code) => dict.errors?.[code] !== undefined)
+        .map((code) => `errors.${code}`),
+    ].sort();
+  const valueAt = (dict, path) => path.split('.').reduce((node, key) => node?.[key], dict);
+  const placeholders = (text) => [...String(text).matchAll(/{{(\w+)}}/g)].map((m) => m[1]).sort();
+
+  it.each([
+    ['hi', hi],
+    ['pa', pa],
+  ])('%s has every Phase 5 key English has, with the same placeholders', (_locale, draft) => {
+    const english = PHASE5(en);
+    expect(english.length).toBeGreaterThan(40);
+    expect(PHASE5(draft)).toEqual(english);
+    for (const key of english) {
+      expect(placeholders(valueAt(draft, key)), key).toEqual(placeholders(valueAt(en, key)));
+    }
+  });
+
+  it('covers every decline reason and offer status', async () => {
+    const { ALL_DECLINE_REASONS, ALL_OFFER_STATUSES } = await import('@annmitra/shared');
+    for (const dict of [en, hi, pa]) {
+      expect(Object.keys(dict.offers.reasons).sort()).toEqual([...ALL_DECLINE_REASONS].sort());
+      expect(Object.keys(dict.offers.statuses).sort()).toEqual([...ALL_OFFER_STATUSES].sort());
+    }
+  });
+});

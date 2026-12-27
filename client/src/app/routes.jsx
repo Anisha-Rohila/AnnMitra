@@ -44,6 +44,8 @@ const pages = {
     () => import('../features/donations/MyDonationsPage.jsx'),
     'MyDonationsPage',
   ),
+  offers: lazyPage(() => import('../features/offers/OffersPage.jsx'), 'OffersPage'),
+  allocation: lazyPage(() => import('../features/offers/AllocationPage.jsx'), 'AllocationPage'),
   foodSafetyRules: lazyPage(
     () => import('../features/donations/FoodSafetyRulesPage.jsx'),
     'FoodSafetyRulesPage',
@@ -92,6 +94,10 @@ export const routes = [
                 children: [{ path: '/donations/mine', lazy: pages.myDonations }],
               },
               {
+                element: <RequireRole roles={[ROLES.NGO]} />,
+                children: [{ path: '/offers', lazy: pages.offers }],
+              },
+              {
                 element: <RequireRole roles={[ROLES.VOLUNTEER]} />,
                 children: [{ path: '/verification', lazy: pages.verification }],
               },
@@ -103,6 +109,7 @@ export const routes = [
                   { path: '/admin/volunteers/:id', lazy: pages.volunteerReview },
                   { path: '/admin/settings', lazy: pages.settings },
                   { path: '/admin/food-safety-rules', lazy: pages.foodSafetyRules },
+                  { path: '/admin/allocation', lazy: pages.allocation },
                 ],
               },
               { path: '*', element: <NotFoundPage /> },

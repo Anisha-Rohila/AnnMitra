@@ -20,6 +20,7 @@ import { createMemoryStorage } from '../../server/src/config/storage.js';
 import { createBackgroundSender } from '../../server/src/modules/auth/backgroundSend.js';
 import { createDonationDependencies } from '../../server/src/modules/donations/donationDependencies.js';
 import { seedAdmin } from '../../server/src/scripts/seedAdmin.js';
+import { seedPhase5 } from './phase5Fixture.mjs';
 import { E2E } from './constants.mjs';
 
 const replSet = await MongoMemoryReplSet.create({
@@ -58,12 +59,28 @@ const outbox = createServer((req, res) => {
   res.setHeader('Content-Type', 'application/json');
   res.end(JSON.stringify(mailer.outbox.map(({ to, subject, text }) => ({ to, subject, text }))));
 }).listen(E2E.outboxPort);
+// Phase 5 fixture (phase5Fixture.mjs): POST only, test data in the in-memory database.
+const fixture = createServer(async (req, res) => {
+  res.setHeader('Content-Type', 'application/json');
+  if (req.method !== 'POST') {
+    res.statusCode = 405;
+    res.end('{}');
+    return;
+  }
+  try {
+    res.end(JSON.stringify(await seedPhase5()));
+  } catch (error) {
+    res.statusCode = 500;
+    res.end(JSON.stringify({ error: error?.name }));
+  }
+}).listen(E2E.fixturePort);
 process.stdout.write(`E2E stack ready on ${E2E.apiPort}\n`);
 
 const stop = async () => {
   api.close();
   donations.photoSlots.close();
   outbox.close();
+  fixture.close();
   await disconnectDB();
   await replSet.stop();
   process.exit(0);

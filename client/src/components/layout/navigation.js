@@ -8,10 +8,12 @@ export function navigationFor(role) {
     items.push({ to: '/organization', key: 'nav.organization' });
   }
   if (role === ROLES.DONOR) items.push({ to: '/donations/mine', key: 'nav.myDonations' });
+  if (role === ROLES.NGO) items.push({ to: '/offers', key: 'nav.offers' });
   if (role === ROLES.VOLUNTEER) items.push({ to: '/verification', key: 'nav.verification' });
   if (role === ROLES.ADMIN) {
     items.push({ to: '/admin/verifications', key: 'nav.adminVerifications' });
     items.push({ to: '/admin/food-safety-rules', key: 'nav.adminFoodSafetyRules' });
+    items.push({ to: '/admin/allocation', key: 'nav.adminAllocation' });
     items.push({ to: '/admin/settings', key: 'nav.adminSettings' });
   }
   items.push({ to: '/profile', key: 'nav.profile' });

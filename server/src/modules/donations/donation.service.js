@@ -8,6 +8,10 @@ import {
   DONATION_LIMITS,
   DONATION_STATUS,
   DONATION_VALIDATION_CODES,
+  DONOR_CANCELLABLE_STATUSES,
+  NOTIFICATION_TYPE,
+  OFFER_CLOSED_REASON,
+  OFFER_STATUS,
   USE_BY_CUTOFF_POLICIES,
   checkDonationSafety,
   createDonationSchema,
@@ -21,6 +25,7 @@ import { Organization } from '../organizations/organization.model.js';
 import { User } from '../users/user.model.js';
 import { toPoint } from '../verification/verification.schema.js';
 import { Donation } from './donation.model.js';
+import { closeOpenOffer, notify } from '../offers/offer.domain.js';
 import { PhotoSlotsBusyError, createPhotoSlots } from './photoSlots.js';
 import {
   MY_DONATIONS_PAGE_SIZE,
@@ -439,7 +444,11 @@ export function createDonationService({
     return donation;
   }
 
-  /** `listed → cancelled`, conditional, with its audit entry in the same transaction. */
+  /**
+   * Donor cancel (ADR-0016 decision 15): from `listed`, `review_required` or `unallocated`,
+   * never `accepted`. Conditional on the status read, with its audit entry and the closure of
+   * an open offer (`withdrawn`, `donor_cancelled`) in the same transaction.
+   */
   async function cancel({ id, auth, reason, ip }) {
     const donationId = toId(id);
     if (!donationId) throw notFound();
@@ -451,6 +460,9 @@ export function createDonationService({
     }
     const current = await Donation.findById(donationId);
     if (!canCancelDonation(current, auth)) throw notFound();
+    if (!DONOR_CANCELLABLE_STATUSES.includes(current.status)) {
+      throw new AppError(409, DONATION_API_ERROR_CODES.DONATION_STATE_CONFLICT);
+    }
 
     const session = await mongoose.startSession();
     try {
@@ -458,7 +470,7 @@ export function createDonationService({
       await session.withTransaction(async () => {
         const at = now();
         updated = await Donation.findOneAndUpdate(
-          { _id: donationId, donor: current.donor, status: DONATION_STATUS.LISTED },
+          { _id: donationId, donor: current.donor, status: current.status },
           {
             $set: {
               status: DONATION_STATUS.CANCELLED,
@@ -471,6 +483,29 @@ export function createDonationService({
         if (!updated) {
           throw new AppError(409, DONATION_API_ERROR_CODES.DONATION_STATE_CONFLICT);
         }
+        const closed = await closeOpenOffer(
+          donationId,
+          {
+            status: OFFER_STATUS.WITHDRAWN,
+            closedReason: OFFER_CLOSED_REASON.DONOR_CANCELLED,
+            closedAt: at,
+          },
+          session,
+        );
+        if (closed) {
+          await notify(
+            [
+              {
+                user: closed.recipientUser,
+                type: NOTIFICATION_TYPE.OFFER_CLOSED,
+                ref: String(closed._id),
+                donation: donationId,
+                offer: closed._id,
+              },
+            ],
+            session,
+          );
+        }
         await audit(
           {
             actor: current.donor,
@@ -478,8 +513,11 @@ export function createDonationService({
             entity: DONATION_AUDIT.ENTITY,
             entityId: donationId,
             ip,
-            before: { status: DONATION_STATUS.LISTED },
-            after: { status: DONATION_STATUS.CANCELLED },
+            before: { status: current.status },
+            after: {
+              status: DONATION_STATUS.CANCELLED,
+              ...(closed && { closedOfferId: String(closed._id) }),
+            },
           },
           { session },
         );
@@ -502,11 +540,12 @@ export function createDonationService({
     }
   }
 
-  /** Read side for the expiry runner: listed donations past `safeUntil`, oldest first. */
+  /** Read side for the expiry runner: expirable donations past `safeUntil`, oldest first. */
   async function findDueForExpiry(at, limit) {
     const filter = expiryFilter(at);
-    // `trusted`: the Phase 0 `sanitizeFilter` would otherwise reject `$lte` (CastError).
+    // `trusted`: the Phase 0 `sanitizeFilter` would otherwise reject `$lte` and `$in`.
     filter.safeUntil = mongoose.trusted(filter.safeUntil);
+    filter.status = mongoose.trusted(filter.status);
     return Donation.find(filter, { _id: 1 }).sort({ safeUntil: 1 }).limit(limit).lean();
   }
 

@@ -2,6 +2,8 @@
 export const E2E = Object.freeze({
   apiPort: 4100,
   outboxPort: 4199,
+  // Phase 5 test data (POST creates it; test stack only).
+  fixturePort: 4198,
   clientPort: 4173,
   clientOrigin: 'http://localhost:4173',
   admin: Object.freeze({

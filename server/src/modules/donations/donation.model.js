@@ -124,6 +124,15 @@ const donationSchema = new Schema(
     cancelledAt: { type: Date },
     cancelReason: { type: String, maxlength: DONATION_LIMITS.notesMax },
     expiredAt: { type: Date },
+    // Phase 5 (ADR-0016). The allocation round starts at 1 and each admin relist adds 1
+    // (decision 19); offer attempts are counted per round.
+    allocationRound: { type: Number, default: 1, min: 1, required: true },
+    acceptedAt: { type: Date },
+    acceptedOrganization: { type: Schema.Types.ObjectId, ref: 'Organization' },
+    reviewRequiredAt: { type: Date },
+    unallocatedAt: { type: Date },
+    // Written by each allocation step that opens an offer (a deliberate write conflict).
+    lastAllocationAt: { type: Date },
     // Client-supplied `Idempotency-Key` (duplicate-submission protection, PHASE-4 §6).
     idempotencyKey: { type: String, maxlength: 64, immutable: true },
     // SHA-256 of the request (data and photo bytes) that used the key, so a reused key with a
@@ -147,6 +156,12 @@ donationSchema.pre('validate', function checkConsistency() {
   }
   if (this.status === DONATION_STATUS.EXPIRED && !this.expiredAt) {
     this.invalidate('expiredAt', 'REQUIRED');
+  }
+  if (
+    this.status === DONATION_STATUS.ACCEPTED &&
+    (!this.acceptedAt || !this.acceptedOrganization)
+  ) {
+    this.invalidate('acceptedAt', 'REQUIRED');
   }
 });
 

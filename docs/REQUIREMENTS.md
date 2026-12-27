@@ -22,13 +22,24 @@ organisations, verification, system settings) are approved; see
 | Partner | Subtype `animal_shelter` or `compost` |
 | Admin | Created only via a seed script, never via public signup |
 
-## 2. Zero-waste chain: People → Animals → Soil
+## 2. Zero-waste chain: People → Animals → Soil → Appropriate disposal
 
-- Food safe for human consumption goes to verified NGOs.
-- Food unsuitable for humans may go to animal shelters **only** when it meets an
-  admin-managed, **veterinarian-approved** animal food rule.
-- Remaining unsuitable food goes to compost partners.
-- Never assume that human-unsafe food is suitable for animals.
+Owner-confirmed product direction (2026-12-26); **not implemented** (PHASE-5-PLAN §13).
+
+- **People first.** Human-safe food is first offered to people through verified NGOs and other
+  appropriate recipients.
+- **Animals: an alternative distribution channel for food that is still safe for people** but
+  cannot reach them: NGO rejection, excess food, no available human recipient, or logistics.
+  NGO rejection does not mean food is unsafe. Beneficiaries include street animals, not only
+  registered shelters; possible partners are verified shelters, animal-care groups and
+  responsible local feeders. Before any animal distribution, current food safety, storage,
+  handling, time-temperature history and species-specific suitability are checked again.
+  Vet-approved criteria govern eligibility; human-safe does not mean suitable for every species.
+- **Never route food that is unsafe for people to animals**, including food rejected by an NGO
+  because it was unsafe.
+- **Soil.** Food unsuitable for consumption may be composted only when confirmed compostable
+  and free from relevant contamination.
+- **Appropriate disposal** for food unsuitable for every recovery route.
 - The animal tier stays **disabled** until a qualified veterinarian approves the rules.
   Food is never routed to animals without an active, approved rule.
 - Complete waste-routing records are maintained (WasteRoute).
@@ -103,6 +114,11 @@ Report, Notification, AuditLog. (Additional models are listed in ARCHITECTURE.md
 JavaScript (not TypeScript), React 18 + Vite, Node.js + Express, MongoDB Atlas + Mongoose,
 Socket.IO, Tailwind CSS, TanStack Query, Zustand, React Hook Form + Zod,
 Leaflet + OpenStreetMap, Cloudinary, JWT authentication.
+
+Socket.IO is **deferred** (owner decision 2026-12-26, ADR-0016 decision 7; ADR accepted
+2026-12-27): Phase 5 delivers updates by REST polling every 15 seconds, with notifications
+carrying ids only and details fetched through authorised REST. Socket.IO stays in the stack for a
+later phase.
 
 ## 9. Pilot
 

@@ -31,6 +31,12 @@ import { createDonationService } from './modules/donations/donation.service.js';
 import { createDonationRouter } from './modules/donations/donation.routes.js';
 import { createPhotoSlots } from './modules/donations/photoSlots.js';
 import { getSetting } from './modules/systemConfig/systemConfig.service.js';
+import { createOfferService } from './modules/offers/offer.service.js';
+import {
+  createAdminAllocationRouter,
+  createNotificationRouter,
+  createOfferRouter,
+} from './modules/offers/offer.routes.js';
 
 /** JSON body limit for `/api/v1` (PHASE-1 §5). */
 export const JSON_BODY_LIMIT = '10kb';
@@ -131,6 +137,13 @@ export function createApp({
       nodeEnv: config.isProduction ? 'production' : 'test',
       logger,
     });
+    // Phase 5 (ADR-0016): offer actions, admin allocation views and relisting. The allocator
+    // and timeout are not wired here: nothing schedules them (ADR-0016 §12 item 8).
+    auth.offers = createOfferService({
+      audit: recordAudit,
+      activeRules: () => auth.foodSafetyRules.activeRules(),
+      useByCutoff,
+    });
   }
 
   const app = express();
@@ -221,6 +234,20 @@ function createApiV1Router(auth, mountApiV1) {
         photoSlots: auth.photoSlots,
         logger: auth.logger,
       }),
+    );
+  }
+  if (auth.offers) {
+    router.use(
+      '/offers',
+      createOfferRouter({ authenticate: auth.authenticate, offers: auth.offers }),
+    );
+    router.use(
+      '/notifications',
+      createNotificationRouter({ authenticate: auth.authenticate, offers: auth.offers }),
+    );
+    router.use(
+      '/admin',
+      createAdminAllocationRouter({ authenticate: auth.authenticate, offers: auth.offers }),
     );
   }
   // Before /admin, whose router authenticates every request it sees.

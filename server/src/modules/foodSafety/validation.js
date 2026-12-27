@@ -1,5 +1,10 @@
 import mongoose from 'mongoose';
-import { AUTH_ERROR_CODES, DONATION_VALIDATION_CODES, VALIDATION_CODES } from '@annmitra/shared';
+import {
+  AUTH_ERROR_CODES,
+  DONATION_VALIDATION_CODES,
+  OFFER_VALIDATION_CODES,
+  VALIDATION_CODES,
+} from '@annmitra/shared';
 import { AppError } from '../../utils/AppError.js';
 
 /*
@@ -11,6 +16,7 @@ import { AppError } from '../../utils/AppError.js';
 const KNOWN_CODES = new Set([
   ...Object.values(VALIDATION_CODES),
   ...Object.values(DONATION_VALIDATION_CODES),
+  ...Object.values(OFFER_VALIDATION_CODES),
 ]);
 
 /**
